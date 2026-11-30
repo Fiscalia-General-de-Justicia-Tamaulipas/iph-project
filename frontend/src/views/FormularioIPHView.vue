@@ -126,7 +126,7 @@
             @click="capturarDespuesDeAccion"
           >
             <nav
-              v-if="seccionActiva.modulos.length > 1"
+              v-if="seccionActiva.modulos.length > 1 && !modoGuiadoConocimiento"
               class="iph-module-tabs"
               :aria-label="`Formularios de ${seccionActiva.etiqueta}`"
             >
@@ -151,6 +151,9 @@
               @guardado="marcarModuloCompletado"
               @cancelar="irAlPanel"
               @siguiente="marcarYAvanzar"
+              @campos-pdf="actualizarCamposConocimiento"
+              @revisar-formulario="navegarModulo('conocimiento_hecho')"
+              @abrir-modulo="navegarModulo($event)"
               @anexos-actualizados="actualizarAnexosVisibles"
               @revisar-seccion2="navegarModulo('policias')"
               @seccion2-guardado="marcarPoliciasCompletado"
@@ -198,6 +201,7 @@ import api from "../store/api";
 import { useAuthStore } from "../store/auth";
 
 import ConocimientoHechoForm from "./modulos/ConocimientoHechoForm.vue";
+import CapturaGuiadaConocimientoHecho from "./modulos/CapturaGuiadaConocimientoHecho.vue";
 import ActaNoticiaForm from "./modulos/ActaNoticiaForm.vue";
 import AccionesRealizadasForm from "./modulos/AccionesRealizadasForm.vue";
 import DenuncianteForm from "./modulos/DenuncianteForm.vue";
@@ -216,6 +220,10 @@ import NarracionPrimerRespondienteForm from "./modulos/NarracionPrimerRespondien
 import ActuacionesForm from "./modulos/ActuacionesForm.vue";
 import PuestaDisposicionForm from "./modulos/PuestaDisposicionForm.vue";
 import DictadoVoz from "../components/DictadoVoz.vue";
+import {
+  camposConocimientoParaPdf,
+  cargarConocimiento,
+} from "./modulos/capturaGuiada/ConocimientoHechoPersistencia";
 
 const props = defineProps({
   id: { type: [String, Number], required: true },
@@ -425,7 +433,15 @@ const moduloActivo = computed(() => {
   return seccionActiva.value.modulos[0]?.clave || null;
 });
 
-const componenteActivo = computed(() => componentesPorModulo[moduloActivo.value] || null);
+const modoGuiadoConocimiento = computed(() =>
+  moduloActivo.value === "conocimiento_hecho"
+  && router.currentRoute.value.query.modo === "guiado",
+);
+
+const componenteActivo = computed(() => {
+  if (modoGuiadoConocimiento.value) return CapturaGuiadaConocimientoHecho;
+  return componentesPorModulo[moduloActivo.value] || null;
+});
 const propsFormulario = computed(() => moduloActivo.value === "puesta_disposicion"
   ? { iph: iph.value }
   : {});
@@ -467,9 +483,20 @@ function marcarPoliciasCompletado() {
   programarVistaPrevia();
 }
 
-function marcarYAvanzar() {
+function marcarYAvanzar({ modoCaptura } = {}) {
   if (moduloActivo.value) {
     modulosCompletados.value = new Set(modulosCompletados.value).add(moduloActivo.value);
+  }
+  if (
+    ["policias", "puesta_disposicion"].includes(moduloActivo.value)
+    && modoCaptura === "guiada"
+  ) {
+    router.push({
+      name: "formulario-iph",
+      params: { id: iphId.value, modulo: "conocimiento_hecho" },
+      query: { modo: "guiado" },
+    });
+    return;
   }
   avanzarSeccion();
 }
@@ -499,6 +526,7 @@ function leerCamposActuales() {
   const contenedor = document.querySelector(".iph-section-content");
   if (!contenedor || !moduloActivo.value) return;
   if (contenedor.querySelector(".captura-guia")) {
+    if (moduloActivo.value === "conocimiento_hecho") return;
     const camposGuardados = { ...camposPorModulo.value };
     delete camposGuardados[moduloActivo.value];
     camposPorModulo.value = camposGuardados;
@@ -509,7 +537,16 @@ function leerCamposActuales() {
   camposPorModulo.value = {
     ...camposPorModulo.value,
     [moduloActivo.value]: controles.map((control, index) => {
-      const etiqueta = control.closest("label")?.textContent
+      const etiquetasConocimiento = {
+        "conocimiento-medio": "¿Cómo se enteró del hecho?",
+        "conocimiento-911": "911 No.",
+        "conocimiento-fecha": "Fecha de conocimiento",
+        "conocimiento-hora": "Hora de conocimiento",
+        "arribo-fecha": "Fecha de arribo",
+        "arribo-hora": "Hora de arribo",
+      };
+      const etiqueta = etiquetasConocimiento[control.id]
+        || control.closest("label")?.textContent
         || (control.id
           ? Array.from(contenedor.querySelectorAll("label[for]")).find((label) => label.htmlFor === control.id)?.textContent
           : "")
@@ -529,6 +566,14 @@ function leerCamposActuales() {
       };
     }),
   };
+}
+
+function actualizarCamposConocimiento(campos) {
+  camposPorModulo.value = {
+    ...camposPorModulo.value,
+    conocimiento_hecho: campos,
+  };
+  programarVistaPrevia();
 }
 
 function actualizarCamposVistaPrevia(event) {
@@ -620,6 +665,16 @@ async function actualizarVistaPrevia() {
 async function cargarIPH() {
   const { data } = await api.get(`/iph/${iphId.value}`);
   iph.value = data;
+  try {
+    const formularioConocimiento = await cargarConocimiento(iphId.value, auth.usuario);
+    camposPorModulo.value = {
+      ...camposPorModulo.value,
+      conocimiento_hecho: camposConocimientoParaPdf(formularioConocimiento),
+    };
+  } catch (error) {
+    errorVistaPrevia.value = error.response?.data?.msg
+      || `No se pudieron cargar los datos de Conocimiento del hecho para el PDF: ${error.message}`;
+  }
   programarVistaPrevia();
 }
 

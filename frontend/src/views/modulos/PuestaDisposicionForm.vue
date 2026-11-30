@@ -20,26 +20,37 @@
     </nav>
 
     <CapturaGuiadaPuestaDisposicion
-      v-if="modoCaptura === 'guiada' && !cargandoAnexos && !cargandoPolicias"
+      v-if="modoCaptura === 'guiada' && !cargandoAnexos && !cargandoPolicias && !cargandoConocimiento && !cargandoInspeccion && !cargandoNarracion"
       :iph-id="iphId"
       :iph="iph"
       :form="form"
       :form-policias="formPolicias"
+      :form-conocimiento="formConocimiento"
+      :form-inspeccion="formInspeccion"
+      :form-narracion="formNarracion"
       :contexto-policias="contextoPolicias"
+      :contexto-conocimiento="contextoConocimiento"
+      :errores-carga-secciones="erroresCargaSecciones"
       :guardar-completo="guardarCapturaGuiadaCompleta"
+      :mensaje-guardado="mensajeCapturaGuiada"
+      :guardado="guardadoCompleto"
       :iniciar-en-anexos="iniciarEnAnexos"
       :respuestas-anexos="respuestasAnexos"
       :confirmar-cambio-anexo="confirmarCambioAnexo"
       :error-guardado-externo="errorCapturaTotal"
       @actualizar-anexo="actualizarAnexoGuiado"
       @actualizar-policia="actualizarCampoPolicia"
+      @actualizar-conocimiento="actualizarCampoConocimiento"
+      @actualizar-inspeccion="actualizarCampoInspeccion"
+      @actualizar-narracion="actualizarCampoNarracion"
       @ningun-anexo="marcarSinAnexos"
       @revisar-formulario="cambiarFormularioCompleto"
       @revisar-seccion2="revisarSeccion2EnFormularioCompleto"
       @receptor="capturarReceptor"
+      @abrir-modulo="emit('abrir-modulo', $event)"
     />
     <p
-      v-if="modoCaptura === 'guiada' && (cargandoAnexos || cargandoPolicias)"
+      v-if="modoCaptura === 'guiada' && (cargandoAnexos || cargandoPolicias || cargandoConocimiento || cargandoInspeccion || cargandoNarracion)"
       class="disposicion-success"
       role="status"
     >
@@ -299,6 +310,23 @@ import {
   opcionesRegistrosPolicias,
   validarFormularioPolicias,
 } from "./capturaGuiada/PoliciasPersistencia";
+import {
+  camposConocimientoParaPdf,
+  cargarConocimientoParaChat,
+  crearFormularioConocimiento,
+  guardarConocimiento,
+} from "./capturaGuiada/ConocimientoHechoPersistencia";
+import {
+  cargarInspeccionLugar,
+  crearFormularioInspeccionLugar,
+  guardarInspeccionLugar,
+} from "./capturaGuiada/InspeccionLugarPersistencia";
+import {
+  cargarNarracion,
+  crearFormularioNarracion,
+  guardarComplementoNarracion,
+  guardarNarrativa,
+} from "./capturaGuiada/NarracionPersistencia";
 import AnexosPantalla from "./AnexosPantalla.vue";
 import CapturaGuiadaPuestaDisposicion from "./CapturaGuiadaPuestaDisposicion.vue";
 
@@ -306,7 +334,15 @@ const props = defineProps({
   iphId: { type: [String, Number], required: true },
   iph: { type: Object, default: null },
 });
-const emit = defineEmits(["guardado", "siguiente", "anexos-actualizados", "revisar-seccion2", "seccion2-guardado"]);
+const emit = defineEmits([
+  "guardado",
+  "siguiente",
+  "anexos-actualizados",
+  "revisar-seccion2",
+  "seccion2-guardado",
+  "abrir-modulo",
+  "campos-pdf",
+]);
 const auth = useAuthStore();
 const modoCaptura = ref("guiada");
 const iniciarEnAnexos = ref(false);
@@ -356,9 +392,20 @@ const avancesGuardados = ref(false);
 const errorArchivo = ref("");
 const errorGuardado = ref("");
 const errorPolicias = ref("");
+const errorConocimiento = ref("");
+const errorCargaConocimiento = ref("");
+const errorInspeccion = ref("");
+const errorCargaInspeccion = ref("");
+const errorNarracion = ref("");
+const errorCargaNarracion = ref("");
 const mensaje = ref("");
 const mensajePolicias = ref("");
+const mensajeCapturaGuiada = ref("");
+const resultadoGuardadoCapturaGuiada = ref("");
 const cargandoPolicias = ref(true);
+const cargandoConocimiento = ref(true);
+const cargandoInspeccion = ref(true);
+const cargandoNarracion = ref(true);
 const guardandoPolicias = ref(false);
 const listaPolicias = ref([]);
 const listaPoliciasCargada = ref(false);
@@ -398,6 +445,32 @@ function crearBorrador() {
 
 const form = ref(crearBorrador());
 const formPolicias = ref(crearFormularioPolicias());
+const formConocimiento = ref(crearFormularioConocimiento(auth.usuario));
+const formInspeccion = ref(crearFormularioInspeccionLugar());
+const formNarracion = ref(crearFormularioNarracion());
+const complementoNarracionOriginal = ref({});
+const camposConocimientoCapturados = ref({
+  fecha_conocimiento: false,
+  hora_conocimiento: false,
+  fecha_arribo: false,
+  hora_arribo: false,
+});
+const guardadoPorSeccion = ref({
+  puesta_disposicion: false,
+  policias: false,
+  conocimiento: false,
+  inspeccion: false,
+  narracion: false,
+});
+const guardadoPorParteNarracion = ref({ narrativa: false, complemento: false });
+const capturasConfirmadas = ref({
+  puesta_disposicion: null,
+  policias: null,
+  conocimiento: null,
+  inspeccion: null,
+  narrativa: null,
+  complementoNarracion: null,
+});
 const claveBorrador = () => `iph-pruebas:${props.iphId}:puesta_disposicion`;
 const adscripcionSesion = computed(() =>
   String(auth.usuario?.UNDD_DSCRPCION || auth.usuario?.adscripcion || "").trim(),
@@ -417,8 +490,22 @@ const contextoPolicias = computed(() => ({
   municipioSesion: municipioSesion.value,
   cargoSesion: cargoSesion.value,
 }));
+const contextoConocimiento = computed(() => ({
+  camposConocimientoCapturados: camposConocimientoCapturados.value,
+  errorCarga: errorCargaConocimiento.value,
+}));
+const erroresCargaSecciones = computed(() => ({
+  "Sección 4": errorCargaInspeccion.value,
+  "Sección 5": errorCargaNarracion.value,
+}));
+const guardadoCompleto = computed(() =>
+  Object.values(guardadoPorSeccion.value).every(Boolean),
+);
 const errorCapturaTotal = computed(() =>
-  [errorGuardado.value, errorPolicias.value].filter(Boolean).join(" "),
+  resultadoGuardadoCapturaGuiada.value
+  || [errorGuardado.value, errorPolicias.value, errorConocimiento.value, errorInspeccion.value, errorNarracion.value]
+    .filter(Boolean)
+    .join(" "),
 );
 
 async function cargarDatosPolicias() {
@@ -440,6 +527,112 @@ async function cargarDatosPolicias() {
   } finally {
     cargandoPolicias.value = false;
   }
+}
+
+async function cargarDatosConocimiento() {
+  cargandoConocimiento.value = true;
+  errorCargaConocimiento.value = "";
+  errorConocimiento.value = "";
+  camposConocimientoCapturados.value = {
+    fecha_conocimiento: false,
+    hora_conocimiento: false,
+    fecha_arribo: false,
+    hora_arribo: false,
+  };
+  const formularioVacio = crearFormularioConocimiento(auth.usuario);
+  formularioVacio.hora_conocimiento = "";
+  formularioVacio.hora_arribo = "";
+  try {
+    const resultado = await cargarConocimientoParaChat(props.iphId, auth.usuario);
+    formConocimiento.value = resultado.formulario;
+    for (const campo of ["hora_conocimiento", "hora_arribo"]) {
+      if (!resultado.camposCapturados[campo]) formConocimiento.value[campo] = "";
+    }
+    camposConocimientoCapturados.value = resultado.camposCapturados;
+  } catch (error) {
+    formConocimiento.value = formularioVacio;
+    errorCargaConocimiento.value = error.response?.status >= 500
+      ? "El servidor no tiene disponible la tabla conocimiento_hecho; las respuestas nuevas se conservarán en esta captura."
+      : "No se pudieron cargar las respuestas previas de Conocimiento del hecho. La captura continúa y conserva lo que respondas en esta sesión.";
+  } finally {
+    cargandoConocimiento.value = false;
+    emitirCamposConocimientoPdf();
+  }
+}
+
+async function cargarDatosInspeccion() {
+  cargandoInspeccion.value = true;
+  errorInspeccion.value = "";
+  errorCargaInspeccion.value = "";
+  try {
+    formInspeccion.value = await cargarInspeccionLugar(props.iphId);
+  } catch (error) {
+    formInspeccion.value = crearFormularioInspeccionLugar();
+    errorCargaInspeccion.value = error.response?.status >= 500
+      ? "El servidor no tiene disponible la tabla inspecciones_lugar; las respuestas nuevas se conservarán en esta captura."
+      : `No se pudieron cargar las respuestas previas: ${error.response?.data?.msg || error.message}`;
+  } finally {
+    cargandoInspeccion.value = false;
+  }
+}
+
+async function cargarDatosNarracion() {
+  cargandoNarracion.value = true;
+  errorNarracion.value = "";
+  errorCargaNarracion.value = "";
+  try {
+    const resultado = await cargarNarracion(
+      props.iphId,
+      `iph-pruebas:${props.iphId}:seccion-5`,
+    );
+    formNarracion.value = resultado.formulario;
+    complementoNarracionOriginal.value = resultado.complementoOriginal;
+    if (resultado.errores.length) {
+      errorCargaNarracion.value = resultado.errores.map(({ parte, error }) => {
+        const detalle = error.response?.status >= 500 && parte === "narrativa"
+          ? "el servidor no tiene disponible la tabla narracion_primer_respondiente"
+          : error.response?.data?.msg || error.message;
+        return `No se pudieron cargar ${parte} de la Sección 5: ${detalle}.`;
+      }).join(" ");
+    }
+  } catch (error) {
+    formNarracion.value = crearFormularioNarracion();
+    errorCargaNarracion.value = `No se pudieron cargar las respuestas previas: ${error.response?.data?.msg || error.message}`;
+  } finally {
+    cargandoNarracion.value = false;
+  }
+}
+
+function emitirCamposConocimientoPdf() {
+  emit("campos-pdf", camposConocimientoParaPdf(formConocimiento.value));
+}
+
+function actualizarCampoConocimiento({ ruta, valor }) {
+  formConocimiento.value[ruta] = valor;
+  if (Object.prototype.hasOwnProperty.call(camposConocimientoCapturados.value, ruta)) {
+    camposConocimientoCapturados.value[ruta] = valor !== null && valor !== "";
+  }
+  errorConocimiento.value = "";
+  emitirCamposConocimientoPdf();
+}
+
+function actualizarCampoInspeccion({ ruta, valor }) {
+  formInspeccion.value[ruta] = valor;
+  errorInspeccion.value = "";
+}
+
+function actualizarCampoNarracion({ ruta, valor }) {
+  const partes = ruta.split(".");
+  let actual = formNarracion.value;
+  for (let index = 0; index < partes.length - 1; index += 1) {
+    const parte = partes[index];
+    if (actual[parte] == null) {
+      actual[parte] = /^\d+$/.test(partes[index + 1]) ? [] : {};
+    }
+    actual = actual[parte];
+  }
+  actual[partes[partes.length - 1]] = valor;
+  errorNarracion.value = "";
 }
 
 function seleccionarRegistroPolicia(registro) {
@@ -508,8 +701,8 @@ async function guardarSeccion2() {
     mensajePolicias.value = faltaCantidad
       ? `${resultado.mensaje} Falta indicar la cantidad de elementos en el formulario completo.`
       : resultado.mensaje;
-    if (faltaCantidad) return false;
-
+    guardadoPorSeccion.value.policias = true;
+    capturasConfirmadas.value.policias = JSON.stringify(datosParaCapturaPolicias(formPolicias.value));
     emit("seccion2-guardado");
     return true;
   } catch (error) {
@@ -521,11 +714,137 @@ async function guardarSeccion2() {
   }
 }
 
-async function guardarCapturaGuiadaCompleta() {
+async function guardarCapturaGuiadaCompleta({ validacionSeccion1 = "" } = {}) {
   errorPolicias.value = "";
   mensajePolicias.value = "";
-  if (!await guardar()) return false;
-  return guardarSeccion2();
+  errorConocimiento.value = "";
+  errorInspeccion.value = "";
+  errorNarracion.value = "";
+  resultadoGuardadoCapturaGuiada.value = "";
+  mensajeCapturaGuiada.value = "";
+  const errores = [];
+
+  if (!guardadoPorSeccion.value.puesta_disposicion) {
+    if (validacionSeccion1) {
+      errorGuardado.value = validacionSeccion1;
+    } else if (await guardar()) {
+      guardadoPorSeccion.value.puesta_disposicion = true;
+      capturasConfirmadas.value.puesta_disposicion = JSON.stringify(crearPayloadCaptura());
+    }
+    if (!guardadoPorSeccion.value.puesta_disposicion) {
+      errores.push(`Sección 1 y anexos: ${errorGuardado.value || "no se pudieron guardar."}`);
+    }
+  }
+
+  if (!guardadoPorSeccion.value.policias) {
+    if (await guardarSeccion2()) {
+      guardadoPorSeccion.value.policias = true;
+      capturasConfirmadas.value.policias = JSON.stringify(datosParaCapturaPolicias(formPolicias.value));
+    } else {
+      errores.push(`Sección 2: ${errorPolicias.value || "no se pudo guardar."}`);
+    }
+  }
+
+  if (!guardadoPorSeccion.value.conocimiento) {
+    try {
+      await guardarConocimiento(props.iphId, formConocimiento.value, auth.usuario);
+      guardadoPorSeccion.value.conocimiento = true;
+      capturasConfirmadas.value.conocimiento = JSON.stringify(formConocimiento.value);
+      errorCargaConocimiento.value = "";
+      emitirCamposConocimientoPdf();
+    } catch (error) {
+      errorConocimiento.value = error.response?.status >= 500
+        ? "Sección 3: el servidor no tiene disponible la tabla conocimiento_hecho. Tus respuestas se conservaron; pulsa Reintentar guardado."
+        : !error.response
+          ? "Sección 3: hubo un problema de conexión. Tus respuestas se conservaron; pulsa Reintentar guardado."
+          : `Sección 3: no se guardó (HTTP ${error.response.status}). Tus respuestas se conservaron; pulsa Reintentar guardado.`;
+      errores.push(errorConocimiento.value);
+    }
+  }
+
+  if (!guardadoPorSeccion.value.inspeccion) {
+    try {
+      await guardarInspeccionLugar(props.iphId, formInspeccion.value);
+      guardadoPorSeccion.value.inspeccion = true;
+      capturasConfirmadas.value.inspeccion = JSON.stringify(formInspeccion.value);
+      errorCargaInspeccion.value = "";
+    } catch (error) {
+      errorInspeccion.value = error.response?.status >= 500
+        ? "Sección 4: el servidor no tiene disponible la tabla inspecciones_lugar. Tus respuestas se conservaron; pulsa Reintentar guardado."
+        : !error.response
+          ? "Sección 4: hubo un problema de conexión. Tus respuestas se conservaron; pulsa Reintentar guardado."
+          : `Sección 4: no se guardó (HTTP ${error.response.status}). Tus respuestas se conservaron; pulsa Reintentar guardado.`;
+      errores.push(errorInspeccion.value);
+    }
+  }
+
+  if (!guardadoPorSeccion.value.narracion) {
+    if (!guardadoPorParteNarracion.value.narrativa) {
+      try {
+        await guardarNarrativa(props.iphId, formNarracion.value.narrativa);
+        guardadoPorParteNarracion.value.narrativa = true;
+        capturasConfirmadas.value.narrativa = JSON.stringify(formNarracion.value.narrativa);
+      } catch (error) {
+        const detalle = error.response?.status >= 500
+          ? "el servidor no tiene disponible la tabla narracion_primer_respondiente"
+          : !error.response
+            ? "hubo un problema de conexión"
+            : `falló con HTTP ${error.response.status}`;
+        errorNarracion.value = `Sección 5 (narrativa): ${detalle}. Tus respuestas se conservaron; pulsa Reintentar guardado.`;
+        errores.push(errorNarracion.value);
+      }
+    }
+
+    if (!guardadoPorParteNarracion.value.complemento) {
+      try {
+        complementoNarracionOriginal.value = await guardarComplementoNarracion(
+          props.iphId,
+          formNarracion.value,
+          complementoNarracionOriginal.value,
+        );
+        guardadoPorParteNarracion.value.complemento = true;
+        capturasConfirmadas.value.complementoNarracion = JSON.stringify({
+          datos: formNarracion.value.datos,
+          bienes: formNarracion.value.bienes,
+        });
+      } catch (error) {
+        errorNarracion.value = [
+          errorNarracion.value,
+          `Sección 5 (datos del narrador y delitos): no se guardaron en seccion_5_complemento. Tus respuestas y el Anexo G se conservaron; pulsa Reintentar guardado.`,
+        ].filter(Boolean).join(" ");
+        errores.push(errorNarracion.value);
+      }
+    }
+
+    guardadoPorSeccion.value.narracion =
+      guardadoPorParteNarracion.value.narrativa && guardadoPorParteNarracion.value.complemento;
+    if (guardadoPorSeccion.value.narracion) errorCargaNarracion.value = "";
+  }
+
+  const guardadas = [];
+  if (guardadoPorSeccion.value.puesta_disposicion) guardadas.push("Sección 1 y anexos");
+  if (guardadoPorSeccion.value.policias) guardadas.push("Sección 2");
+  if (guardadoPorSeccion.value.conocimiento) guardadas.push("Sección 3");
+  if (guardadoPorSeccion.value.inspeccion) guardadas.push("Sección 4");
+  if (guardadoPorSeccion.value.narracion) guardadas.push("Sección 5");
+  const pendientes = [];
+  if (!guardadoPorSeccion.value.puesta_disposicion) pendientes.push("Sección 1 y anexos");
+  if (!guardadoPorSeccion.value.policias) pendientes.push("Sección 2");
+  if (!guardadoPorSeccion.value.conocimiento) pendientes.push("Sección 3");
+  if (!guardadoPorSeccion.value.inspeccion) pendientes.push("Sección 4");
+  if (!guardadoPorSeccion.value.narracion) pendientes.push("Sección 5");
+
+  if (guardadoCompleto.value) {
+    mensajeCapturaGuiada.value = "Se guardaron la Sección 1, los anexos y las Secciones 2, 3, 4 y 5.";
+    return { ok: true, mensaje: "" };
+  }
+
+  resultadoGuardadoCapturaGuiada.value = [
+    `Guardado: ${guardadas.join(", ") || "ninguna sección"}.`,
+    `Pendiente/no guardado: ${pendientes.join(", ")}.`,
+    ...errores,
+  ].join(" ");
+  return { ok: false, mensaje: resultadoGuardadoCapturaGuiada.value };
 }
 
 function revisarSeccion2EnFormularioCompleto() {
@@ -664,11 +983,87 @@ function crearPayloadCaptura() {
   return { ...form.value, anexos: anexosPayload };
 }
 
+function actualizarEstadoCaptura(seccion, datos) {
+  const confirmada = capturasConfirmadas.value[seccion];
+  if (confirmada === null) {
+    resultadoGuardadoCapturaGuiada.value = "";
+    mensajeCapturaGuiada.value = "";
+    return;
+  }
+  const coincideConGuardado = JSON.stringify(datos) === confirmada;
+  guardadoPorSeccion.value[seccion] = coincideConGuardado;
+  if (!coincideConGuardado) {
+    resultadoGuardadoCapturaGuiada.value = "";
+    mensajeCapturaGuiada.value = "";
+  }
+}
+
+watch([form, respuestasAnexos], () => {
+  actualizarEstadoCaptura("puesta_disposicion", crearPayloadCaptura());
+}, { deep: true });
+watch(formPolicias, () => {
+  actualizarEstadoCaptura("policias", datosParaCapturaPolicias(formPolicias.value));
+}, { deep: true });
+watch(formConocimiento, () => {
+  actualizarEstadoCaptura("conocimiento", formConocimiento.value);
+}, { deep: true });
+watch(formInspeccion, () => {
+  actualizarEstadoCaptura("inspeccion", formInspeccion.value);
+}, { deep: true });
+watch(formNarracion, () => {
+  const narrativaConfirmada = capturasConfirmadas.value.narrativa;
+  const complementoConfirmado = capturasConfirmadas.value.complementoNarracion;
+  if (narrativaConfirmada !== null) {
+    guardadoPorParteNarracion.value.narrativa =
+      JSON.stringify(formNarracion.value.narrativa) === narrativaConfirmada;
+  }
+  if (complementoConfirmado !== null) {
+    guardadoPorParteNarracion.value.complemento = JSON.stringify({
+      datos: formNarracion.value.datos,
+      bienes: formNarracion.value.bienes,
+    }) === complementoConfirmado;
+  }
+  guardadoPorSeccion.value.narracion =
+    guardadoPorParteNarracion.value.narrativa && guardadoPorParteNarracion.value.complemento;
+  if (!guardadoPorSeccion.value.narracion) {
+    resultadoGuardadoCapturaGuiada.value = "";
+    mensajeCapturaGuiada.value = "";
+  }
+}, { deep: true });
+
 async function cargarBorrador() {
   errorGuardado.value = "";
+  errorPolicias.value = "";
+  errorConocimiento.value = "";
+  errorCargaConocimiento.value = "";
+  errorInspeccion.value = "";
+  errorCargaInspeccion.value = "";
+  errorNarracion.value = "";
+  errorCargaNarracion.value = "";
+  resultadoGuardadoCapturaGuiada.value = "";
+  mensajeCapturaGuiada.value = "";
+  guardadoPorSeccion.value = {
+    puesta_disposicion: false,
+    policias: false,
+    conocimiento: false,
+    inspeccion: false,
+    narracion: false,
+  };
+  guardadoPorParteNarracion.value = { narrativa: false, complemento: false };
+  capturasConfirmadas.value = {
+    puesta_disposicion: null,
+    policias: null,
+    conocimiento: null,
+    inspeccion: null,
+    narrativa: null,
+    complementoNarracion: null,
+  };
   pantallaAnexosAbierta.value = false;
   cargandoAnexos.value = true;
   form.value = crearBorrador();
+  formInspeccion.value = crearFormularioInspeccionLugar();
+  formNarracion.value = crearFormularioNarracion();
+  complementoNarracionOriginal.value = {};
   respuestasAnexos.value = respuestasVacias();
   archivos.value = [];
   avancesGuardados.value = false;
@@ -700,7 +1095,12 @@ async function cargarBorrador() {
     avancesGuardados.value = false;
     errorGuardado.value = error.response?.data?.msg || `No se pudo cargar la captura del servidor: ${error.message}`;
   }
-  await cargarDatosPolicias();
+  await Promise.all([
+    cargarDatosPolicias(),
+    cargarDatosConocimiento(),
+    cargarDatosInspeccion(),
+    cargarDatosNarracion(),
+  ]);
   try { archivos.value = await listarAdjuntos(props.iphId, "puesta_disposicion"); }
   catch (error) { errorArchivo.value = error.response?.data?.msg || "No se pudieron cargar los archivos del servidor."; }
   cargandoAnexos.value = false;
@@ -714,6 +1114,8 @@ async function guardar() {
     await guardarCaptura(props.iphId, "puesta_disposicion", crearPayloadCaptura());
     marcarRespuestasGuardadas();
     avancesGuardados.value = true;
+    guardadoPorSeccion.value.puesta_disposicion = true;
+    capturasConfirmadas.value.puesta_disposicion = JSON.stringify(crearPayloadCaptura());
     mensaje.value = "Avances guardados en el servidor.";
     emit("guardado");
     return true;
