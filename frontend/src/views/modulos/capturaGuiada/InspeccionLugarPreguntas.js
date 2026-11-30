@@ -15,6 +15,27 @@ const preguntas = [
     tipo: "continuar",
   },
   {
+    id: "ubicacion",
+    pregunta: "Ahora el lugar de la intervención. ¿Dónde ocurrió?",
+    tipo: "ubicacion",
+  },
+  {
+    id: "confirmar_ubicacion",
+    pregunta: (datos, respuestas, contexto) => {
+      const { latitud, longitud, calle, colonia, municipio } = datos.inspeccion;
+      const direccion = [calle, colonia, municipio].filter(Boolean).join(", ");
+      const ubicacion = direccion || `${latitud}, ${longitud}`;
+      const estado = contexto.estadoValidacionUbicacion;
+      return estado === "pendiente"
+        ? `Tomé esta ubicación: ${ubicacion}. La ubicación está pendiente de verificación. ¿Es correcta?`
+        : `Tomé esta ubicación: ${ubicacion}. ¿Es correcta?`;
+    },
+    tipo: "si_no",
+    destinoNo: "ubicacion",
+    mostrarSi: (datos, respuestas) =>
+      !["CONSERVAR", "OMITIR"].includes(respuestas.ubicacion),
+  },
+  {
     id: "calle",
     pregunta: "¿Cuál es la calle o tramo carretero?",
     tipo: "texto",
@@ -110,33 +131,6 @@ const preguntas = [
     campoFormulario: "lote",
     maxlength: 50,
     mostrarSi: (datos, respuestas) => respuestas.agregar_detalles_direccion === "SI",
-  },
-  {
-    id: "latitud",
-    pregunta: "Indica la latitud del lugar (valor numérico).",
-    tipo: "numero",
-    campoFormulario: "latitud",
-    min: -90,
-    max: 90,
-    step: "any",
-    accionSecundaria: {
-      etiqueta: "Omitir coordenadas",
-      respuesta: "Coordenadas omitidas",
-      destino: "referencias",
-      actualizar: {
-        latitud: "",
-        longitud: "",
-      },
-    },
-  },
-  {
-    id: "longitud",
-    pregunta: "Indica la longitud del lugar (valor numérico).",
-    tipo: "numero",
-    campoFormulario: "longitud",
-    min: -180,
-    max: 180,
-    step: "any",
   },
   {
     id: "referencias",

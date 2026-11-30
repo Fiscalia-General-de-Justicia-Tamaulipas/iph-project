@@ -19,6 +19,7 @@
     @revisar-formulario="revisarFormularioCompleto"
     @receptor="manejarAvisoResumen"
     @accion-resumen="emit('abrir-modulo', $event)"
+    @estado-ubicacion="estadoValidacionUbicacion = $event"
   />
 </template>
 
@@ -76,6 +77,7 @@ const emit = defineEmits([
 const auth = useAuthStore();
 const guardando = ref(false);
 const errorGuardado = ref("");
+const estadoValidacionUbicacion = ref("");
 const form = props.form;
 
 function prefijarPregunta(pregunta, prefijo = "policias") {
@@ -227,6 +229,7 @@ const contexto = computed(() => ({
   segundoApellido: segundoApellidoSesion.value,
   adscripcion: adscripcionSesion.value,
   cargo: cargoSesion.value,
+  estadoValidacionUbicacion: estadoValidacionUbicacion.value,
   ...props.contextoPolicias,
   ...props.contextoConocimiento,
 }));
@@ -339,6 +342,16 @@ const resumenItems = computed(() => {
       etiqueta: `Sección 4 · ${etiqueta}`,
       valor: props.formInspeccion[campo] || "Sin capturar",
     })),
+    {
+      etiqueta: "Sección 4 · Verificación de ubicación",
+      valor: ({
+        validada: "Validada por Nominatim",
+        pendiente: "Pendiente de verificación",
+        existente: "Ubicación ya registrada; no se verificó de nuevo",
+        omitida: "Omitida",
+        rechazada: "Rechazada",
+      })[estadoValidacionUbicacion.value] || "Sin verificación en esta captura",
+    },
     ...[
       ["¿Realizó la inspección?", "realizo_inspeccion"],
       ["¿Encontró algún objeto?", "encontro_objeto"],
@@ -421,7 +434,9 @@ const resumenAviso = computed(() => {
   for (const [seccion, error] of Object.entries(props.erroresCargaSecciones)) {
     if (error) avisos.push(`${seccion}: ${error}`);
   }
-  avisos.push("En el chat no se usa el mapa ni el GPS; las coordenadas se capturan explícitamente. El mapa y la georreferenciación siguen disponibles en el formulario completo.");
+  if (estadoValidacionUbicacion.value === "pendiente") {
+    avisos.push("La ubicación está pendiente de verificación por Nominatim. Se conservaron las coordenadas y no se completó la dirección.");
+  }
   return avisos.join(" ");
 });
 const resumenAvisoAcciones = [

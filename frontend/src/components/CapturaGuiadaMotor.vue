@@ -87,6 +87,62 @@
           </button>
         </template>
 
+        <template v-else-if="preguntaActual.tipo === 'ubicacion'">
+          <div v-if="ubicacionRegistrada" class="captura-guia-ubicacion-actual">
+            <p><strong>Ubicación ya registrada:</strong> {{ textoUbicacionActual }}</p>
+            <p v-if="estadoVerificacionUbicacion === 'pendiente'" role="status">
+              Ubicación pendiente de verificación.
+            </p>
+            <button type="button" class="captura-guia-principal" @click="conservarUbicacion">
+              Conservarla
+            </button>
+            <button type="button" class="captura-guia-secundario" @click="mapaAbierto = true">
+              Cambiar en mapa
+            </button>
+          </div>
+          <template v-else>
+            <button type="button" class="captura-guia-principal" @click="mapaAbierto = true">
+              Elegir en mapa
+            </button>
+            <button type="button" class="captura-guia-secundario" @click="abrirCapturaManual">
+              Escribir coordenadas
+            </button>
+            <button type="button" class="captura-guia-secundario" @click="omitirUbicacion">
+              Omitir
+            </button>
+          </template>
+
+          <div v-if="capturaManualUbicacion" class="captura-guia-coordenadas">
+            <label class="captura-guia-campo">
+              <span>Latitud</span>
+              <input v-model="latitudManual" type="text" inputmode="decimal" autocomplete="off" />
+            </label>
+            <label class="captura-guia-campo">
+              <span>Longitud</span>
+              <input v-model="longitudManual" type="text" inputmode="decimal" autocomplete="off" />
+            </label>
+            <button
+              type="button"
+              class="captura-guia-principal"
+              :disabled="respuestaProcesando"
+              @click="validarCoordenadasManuales"
+            >
+              {{ respuestaProcesando ? "Verificando..." : "Validar ubicación" }}
+            </button>
+          </div>
+
+          <InspeccionLugarMapa
+            :abierto="mapaAbierto"
+            :ubicacion-inicial="{ latitud: obtenerValor('inspeccion.latitud'), longitud: obtenerValor('inspeccion.longitud') }"
+            permitir-pendiente
+            mostrar-alternativa-manual
+            @cerrar="mapaAbierto = false"
+            @seleccionar="procesarUbicacionMapa"
+            @usar-coordenadas="abrirCapturaManualDesdeMapa"
+            @rechazar="rechazarUbicacionMapa"
+          />
+        </template>
+
         <template v-else-if="preguntaActual.tipo === 'seleccion_botones'">
           <div class="captura-guia-opciones-botones" role="group" :aria-label="textoActual">
             <button
@@ -203,6 +259,15 @@
         >
           {{ preguntaActual.accionSecundaria.etiqueta }}
         </button>
+        <button
+          v-if="preguntaActual.id === 'confirmar_ubicacion' && estadoVerificacionUbicacion === 'pendiente'"
+          type="button"
+          class="captura-guia-secundario"
+          :disabled="respuestaProcesando"
+          @click="reintentarVerificacionUbicacion"
+        >
+          Reintentar verificación
+        </button>
         <p v-if="errorValidacion" class="captura-guia-error" role="alert">{{ errorValidacion }}</p>
       </div>
     </div>
@@ -222,6 +287,11 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import InspeccionLugarMapa from "./InspeccionLugarMapa.vue";
+import {
+  camposDireccionMapa,
+  verificarCoordenadasTamaulipas,
+} from "../views/modulos/capturaGuiada/InspeccionLugarMapa";
 
 const props = defineProps({
   preguntas: { type: Array, required: true },
@@ -249,6 +319,7 @@ const emit = defineEmits([
   "receptor",
   "accion-secundaria",
   "accion-resumen",
+  "estado-ubicacion",
 ]);
 
 const indiceActual = ref(0);
@@ -261,6 +332,20 @@ const mensajes = ref([]);
 const chat = ref(null);
 const respuestaProcesando = ref(false);
 const filtroCatalogo = ref("");
+const mapaAbierto = ref(false);
+const capturaManualUbicacion = ref(false);
+const latitudManual = ref("");
+const longitudManual = ref("");
+const estadoVerificacionUbicacion = ref("");
+
+const ubicacionRegistrada = computed(() =>
+  Boolean(obtenerValor("inspeccion.latitud") && obtenerValor("inspeccion.longitud")),
+);
+const textoUbicacionActual = computed(() => {
+  const inspeccion = props.datos.inspeccion || {};
+  const direccion = [inspeccion.calle, inspeccion.colonia, inspeccion.municipio].filter(Boolean).join(", ");
+  return direccion || `${inspeccion.latitud}, ${inspeccion.longitud}`;
+});
 
 const preguntasActivas = computed(() => props.preguntas.filter((pregunta) =>
   pregunta.id === "resumen" ||
@@ -388,6 +473,174 @@ function desplazarAlFinal() {
   nextTick(() => {
     if (chat.value) chat.value.scrollTop = chat.value.scrollHeight;
   });
+}
+
+function actualizarEstadoUbicacion(estado) {
+  estadoVerificacionUbicacion.value = estado;
+  emit("estado-ubicacion", estado);
+}
+
+function limpiarDireccionDerivada() {
+  for (const campo of camposDireccionMapa()) {
+    establecerValor(`inspeccion.${campo}`, "");
+    delete respuestas.value[campo];
+    respuestasPrecargadas.value.delete(campo);
+    mensajes.value = mensajes.value.filter((mensaje) => !mensaje.id.startsWith(`${campo}-`));
+  }
+}
+
+function aplicarUbicacionVerificada(ubicacion) {
+  limpiarDireccionDerivada();
+  establecerValor("inspeccion.latitud", String(ubicacion.latitud));
+  establecerValor("inspeccion.longitud", String(ubicacion.longitud));
+  for (const campo of camposDireccionMapa()) {
+    const valor = ubicacion[campo];
+    if (!valor) continue;
+    establecerValor(`inspeccion.${campo}`, String(valor));
+    respuestas.value[campo] = String(valor);
+    respuestasPrecargadas.value.add(campo);
+  }
+  actualizarEstadoUbicacion(ubicacion.estadoValidacion);
+}
+
+async function registrarUbicacion(ubicacion, origen) {
+  aplicarUbicacionVerificada(ubicacion);
+  capturaManualUbicacion.value = false;
+  mapaAbierto.value = false;
+  respuestas.value.ubicacion = origen;
+  errorValidacion.value = "";
+  const respuesta = ubicacion.estadoValidacion === "pendiente"
+    ? `Coordenadas ${ubicacion.latitud}, ${ubicacion.longitud}. Ubicación pendiente de verificación.`
+    : `Ubicación validada: ${ubicacion.latitud}, ${ubicacion.longitud}.`;
+  await nextTick();
+  registrarMensaje(respuesta, preguntaActual.value);
+  avanzar();
+}
+
+async function procesarUbicacionMapa(ubicacion) {
+  await registrarUbicacion(ubicacion, "MAPA");
+}
+
+function rechazarUbicacionMapa({ latitud, longitud }) {
+  const latitudActual = Number(obtenerValor("inspeccion.latitud"));
+  const longitudActual = Number(obtenerValor("inspeccion.longitud"));
+  if (latitudActual !== latitud || longitudActual !== longitud) return;
+  limpiarDireccionDerivada();
+  establecerValor("inspeccion.latitud", "");
+  establecerValor("inspeccion.longitud", "");
+  respuestas.value.ubicacion = "RECHAZADA";
+  actualizarEstadoUbicacion("rechazada");
+  errorValidacion.value = "La ubicación fue rechazada porque Nominatim confirmó que está fuera de Tamaulipas.";
+}
+
+function abrirCapturaManual() {
+  latitudManual.value = obtenerValor("inspeccion.latitud") || "";
+  longitudManual.value = obtenerValor("inspeccion.longitud") || "";
+  capturaManualUbicacion.value = true;
+}
+
+function abrirCapturaManualDesdeMapa() {
+  mapaAbierto.value = false;
+  abrirCapturaManual();
+}
+
+async function validarCoordenadasManuales() {
+  errorValidacion.value = "";
+  const latitudTexto = latitudManual.value.trim().replace(",", ".");
+  const longitudTexto = longitudManual.value.trim().replace(",", ".");
+  const latitud = Number(latitudTexto);
+  const longitud = Number(longitudTexto);
+  if (!latitudTexto || !longitudTexto || !Number.isFinite(latitud) || !Number.isFinite(longitud)) {
+    errorValidacion.value = "Ingresa una latitud y longitud numéricas.";
+    return;
+  }
+
+  respuestaProcesando.value = true;
+  try {
+    const resultado = await verificarCoordenadasTamaulipas(latitud, longitud);
+    if (resultado.estado === "fuera_limites") {
+      errorValidacion.value = "Las coordenadas están fuera de los límites geográficos de Tamaulipas.";
+      return;
+    }
+    if (resultado.estado === "fuera_estado") {
+      errorValidacion.value = "La ubicación confirmada por Nominatim está fuera de Tamaulipas.";
+      return;
+    }
+    await registrarUbicacion({
+      latitud: latitud.toFixed(7),
+      longitud: longitud.toFixed(7),
+      ...resultado.direccion,
+      estadoValidacion: resultado.estado,
+    }, "MANUAL");
+  } finally {
+    respuestaProcesando.value = false;
+  }
+}
+
+async function reintentarVerificacionUbicacion() {
+  errorValidacion.value = "";
+  respuestaProcesando.value = true;
+  try {
+    const resultado = await verificarCoordenadasTamaulipas(
+      Number(obtenerValor("inspeccion.latitud")),
+      Number(obtenerValor("inspeccion.longitud")),
+    );
+    if (resultado.estado === "fuera_limites" || resultado.estado === "fuera_estado") {
+      limpiarDireccionDerivada();
+      establecerValor("inspeccion.latitud", "");
+      establecerValor("inspeccion.longitud", "");
+      actualizarEstadoUbicacion("rechazada");
+      errorValidacion.value = "La ubicación fue rechazada porque está fuera de Tamaulipas. Selecciona otra ubicación.";
+      irAPregunta("ubicacion");
+      return;
+    }
+    aplicarUbicacionVerificada({
+      latitud: obtenerValor("inspeccion.latitud"),
+      longitud: obtenerValor("inspeccion.longitud"),
+      ...resultado.direccion,
+      estadoValidacion: resultado.estado,
+    });
+    if (resultado.estado === "pendiente") {
+      errorValidacion.value = "La ubicación sigue pendiente de verificación. Conservé las coordenadas; puedes reintentar más tarde.";
+    }
+  } finally {
+    respuestaProcesando.value = false;
+  }
+}
+
+function marcarDireccionActualComoPrecargada() {
+  for (const campo of camposDireccionMapa()) {
+    const valor = obtenerValor(`inspeccion.${campo}`);
+    if (!valor) continue;
+    respuestas.value[campo] = String(valor);
+    respuestasPrecargadas.value.add(campo);
+  }
+}
+
+function conservarUbicacion() {
+  marcarDireccionActualComoPrecargada();
+  respuestas.value.ubicacion = "CONSERVAR";
+  if (!["validada", "pendiente"].includes(estadoVerificacionUbicacion.value)) {
+    actualizarEstadoUbicacion("existente");
+  }
+  registrarMensaje("Conservar ubicación ya registrada", preguntaActual.value);
+  irAPregunta("calle");
+}
+
+function omitirUbicacion() {
+  respuestas.value.ubicacion = "OMITIR";
+  actualizarEstadoUbicacion("omitida");
+  registrarMensaje("Omitir ubicación", preguntaActual.value);
+  irAPregunta("calle");
+}
+
+function irAPregunta(id) {
+  const indice = preguntasActivas.value.findIndex((pregunta) => pregunta.id === id);
+  if (indice < 0) return;
+  modoManual.value = false;
+  valorCaptura.value = "";
+  indiceActual.value = avanzarSobreRespuestasIniciales(indice);
+  desplazarAlFinal();
 }
 
 function obtenerRespuestaInicial(pregunta) {
@@ -604,6 +857,14 @@ function seleccionarOpcion(valor) {
 
 function atras() {
   errorValidacion.value = "";
+  if (mapaAbierto.value) {
+    mapaAbierto.value = false;
+    return;
+  }
+  if (capturaManualUbicacion.value) {
+    capturaManualUbicacion.value = false;
+    return;
+  }
   if (modoManual.value) {
     modoManual.value = false;
     valorCaptura.value = "";
@@ -819,6 +1080,32 @@ onMounted(() => {
   font-weight: 700;
 }
 
+.captura-guia-ubicacion-actual,
+.captura-guia-coordenadas {
+  display: grid;
+  width: 100%;
+  gap: 0.55rem;
+}
+
+.captura-guia-ubicacion-actual p {
+  margin: 0;
+  color: #555;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.captura-guia-coordenadas {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0.75rem;
+  border: 1px solid #dedede;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.captura-guia-coordenadas button {
+  grid-column: 1 / -1;
+}
+
 .captura-guia-campo input,
 .captura-guia-campo textarea {
   width: 100%;
@@ -996,6 +1283,10 @@ onMounted(() => {
   .captura-guia-respuestas button,
   .captura-guia-resumen-actions button {
     flex: 1 1 150px;
+  }
+
+  .captura-guia-coordenadas {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .captura-guia-resumen dl {

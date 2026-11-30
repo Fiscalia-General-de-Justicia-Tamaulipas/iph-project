@@ -283,31 +283,18 @@
       </div>
     </form>
 
-    <Teleport to="body">
-      <div v-if="mapaAbierto" class="map-modal-backdrop" @click.self="cerrarMapa">
-        <section class="map-modal" role="dialog" aria-modal="true" aria-labelledby="map-modal-title">
-          <header class="map-modal-header">
-            <div><p class="map-modal-eyebrow">UBICACIÓN GEOGRÁFICA · TAMAULIPAS</p><h2 id="map-modal-title">Selecciona el punto del informe</h2></div>
-            <button type="button" class="map-modal-close" aria-label="Cerrar mapa" @click="cerrarMapa">×</button>
-          </header>
-          <form class="map-search" @submit.prevent="buscarDireccion">
-            <label class="sr-only" for="map-address-search">Buscar dirección dentro de Tamaulipas</label>
-            <input id="map-address-search" v-model="consultaMapa" type="search" placeholder="Buscar dirección, colonia o municipio…" />
-            <button type="submit" :disabled="buscando || !consultaMapa.trim()">{{ buscando ? 'Buscando…' : 'Buscar' }}</button>
-          </form>
-          <p class="map-message" :class="{ 'map-message-error': errorMapa }" role="status">{{ errorMapa || 'Haz clic en el mapa para seleccionar una ubicación. El punto debe estar dentro de Tamaulipas.' }}</p>
-          <div ref="mapElement" class="map-canvas" aria-label="Mapa interactivo de Tamaulipas"></div>
-          <footer class="map-modal-footer"><span>© OpenStreetMap contributors</span><div><button type="button" class="map-cancel" @click="cerrarMapa">Cancelar</button><button type="button" class="map-apply" :disabled="!puntoSeleccionado || buscando" @click="aplicarPunto">Usar esta ubicación</button></div></footer>
-        </section>
-      </div>
-    </Teleport>
+    <InspeccionLugarMapa
+      :abierto="mapaAbierto"
+      :ubicacion-inicial="{ latitud: form.latitud, longitud: form.longitud }"
+      @cerrar="mapaAbierto = false"
+      @seleccionar="aplicarUbicacionMapa"
+    />
   </div>
 </template>
 
 <script setup>
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from "vue";
-import L from "leaflet";
-import "leaflet/dist/leaflet.css";
+import { computed, onMounted, ref } from "vue";
+import InspeccionLugarMapa from "../../components/InspeccionLugarMapa.vue";
 import {
   opcionesClima,
   opcionesCondicionesSuelo,
@@ -331,22 +318,6 @@ const form = ref(crearFormularioInspeccionLugar());
 const modoUbicacion = ref("punteo");
 const guardando = ref(false);
 const mapaAbierto = ref(false);
-const buscando = ref(false);
-const consultaMapa = ref("");
-const errorMapa = ref("");
-const mapElement = ref(null);
-const puntoSeleccionado = ref(null);
-let mapa = null;
-let marcador = null;
-let ultimaPeticionGeo = 0;
-
-// Bounding box de Tamaulipas (sur, oeste, norte, este). El mapa limita el
-// desplazamiento a esta extensión y toda selección se valida antes de geocodificar.
-const TAMAULIPAS_BOUNDS = L.latLngBounds(
-  L.latLng(22.20, -100.00),
-  L.latLng(27.70, -97.10),
-);
-const TAMAULIPAS_CENTER = [24.3, -98.7];
 
 const mapaHref = computed(() => {
   const latitud = Number(form.value.latitud);
@@ -363,146 +334,15 @@ const mapaHref = computed(() => {
   return `https://www.openstreetmap.org/?mlat=${encodeURIComponent(latitud)}&mlon=${encodeURIComponent(longitud)}#map=17/${encodeURIComponent(latitud)}/${encodeURIComponent(longitud)}`;
 });
 
-function puntoDentroDeTamaulipas(lat, lon) {
-  return Number.isFinite(lat) && Number.isFinite(lon) && TAMAULIPAS_BOUNDS.contains(L.latLng(lat, lon));
-}
-
-async function abrirMapa() {
-  errorMapa.value = "";
-  puntoSeleccionado.value = null;
+function abrirMapa() {
   mapaAbierto.value = true;
-  await nextTick();
-  if (!mapElement.value || mapa) return;
-  mapa = L.map(mapElement.value, {
-    center: TAMAULIPAS_CENTER,
-    zoom: 6,
-    minZoom: 6,
-    maxZoom: 19,
-    maxBounds: TAMAULIPAS_BOUNDS,
-    maxBoundsViscosity: 1,
-    zoomControl: true,
-  });
-  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-    attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap</a> contributors',
-    maxZoom: 19,
-  }).addTo(mapa);
-  mapa.fitBounds(TAMAULIPAS_BOUNDS);
-  mapa.on("click", (event) => seleccionarCoordenadas(event.latlng.lat, event.latlng.lng));
+}
 
-  const lat = Number(form.value.latitud);
-  const lon = Number(form.value.longitud);
-  if (puntoDentroDeTamaulipas(lat, lon) && (lat !== 0 || lon !== 0)) {
-    puntoSeleccionado.value = { lat, lon, address: null };
-    marcador = L.marker([lat, lon]).addTo(mapa);
-    mapa.setView([lat, lon], 15);
+function aplicarUbicacionMapa(ubicacion) {
+  for (const [campo, valor] of Object.entries(ubicacion)) {
+    if (campo === "estadoValidacion" || valor === undefined || valor === null || valor === "") continue;
+    form.value[campo] = String(valor);
   }
-  window.setTimeout(() => mapa?.invalidateSize(), 100);
-}
-
-function cerrarMapa() {
-  mapaAbierto.value = false;
-  mapa?.remove();
-  mapa = null;
-  marcador = null;
-}
-
-function colocarMarcador(lat, lon) {
-  if (!mapa) return;
-  if (marcador) marcador.setLatLng([lat, lon]);
-  else marcador = L.marker([lat, lon]).addTo(mapa);
-  mapa.panTo([lat, lon]);
-}
-
-async function esperarLimiteGeocodificacion() {
-  // Nominatim público permite como máximo una solicitud por segundo.
-  const espera = Math.max(0, 1100 - (Date.now() - ultimaPeticionGeo));
-  if (espera) await new Promise((resolve) => window.setTimeout(resolve, espera));
-  ultimaPeticionGeo = Date.now();
-}
-
-async function reverseGeocodificar(lat, lon) {
-  await esperarLimiteGeocodificacion();
-  const url = new URL("https://nominatim.openstreetmap.org/reverse");
-  url.search = new URLSearchParams({ format: "jsonv2", lat: String(lat), lon: String(lon), addressdetails: "1", zoom: "18", "accept-language": "es" }).toString();
-  const response = await fetch(url, { headers: { Accept: "application/json" } });
-  if (!response.ok) throw new Error("No fue posible consultar la dirección del punto.");
-  const data = await response.json();
-  if (!esResultadoDeTamaulipas(data)) throw new Error("El punto no pertenece a Tamaulipas. Selecciona una ubicación dentro del estado.");
-  return data;
-}
-
-function esResultadoDeTamaulipas(data) {
-  const estado = data?.address?.state || data?.address?.region || "";
-  return /tamaulipas/i.test(estado);
-}
-
-async function seleccionarCoordenadas(lat, lon) {
-  if (!puntoDentroDeTamaulipas(lat, lon)) {
-    errorMapa.value = "La ubicación seleccionada está fuera de Tamaulipas.";
-    return;
-  }
-  errorMapa.value = "";
-  puntoSeleccionado.value = { lat, lon, address: null };
-  colocarMarcador(lat, lon);
-  buscando.value = true;
-  try {
-    puntoSeleccionado.value.address = await reverseGeocodificar(lat, lon);
-  } catch (error) {
-    puntoSeleccionado.value = null;
-    errorMapa.value = error.message || "No se pudo obtener la dirección. Intenta seleccionar el punto nuevamente.";
-  } finally {
-    buscando.value = false;
-  }
-}
-
-async function buscarDireccion() {
-  if (!consultaMapa.value.trim()) return;
-  errorMapa.value = "";
-  buscando.value = true;
-  try {
-    await esperarLimiteGeocodificacion();
-    const url = new URL("https://nominatim.openstreetmap.org/search");
-    url.search = new URLSearchParams({ q: `${consultaMapa.value}, Tamaulipas, México`, format: "jsonv2", addressdetails: "1", limit: "5", countrycodes: "mx", viewbox: "-100,27.7,-97.1,22.2", bounded: "1", "accept-language": "es" }).toString();
-    const response = await fetch(url, { headers: { Accept: "application/json" } });
-    if (!response.ok) throw new Error("No fue posible buscar esa dirección.");
-    const resultados = await response.json();
-    const resultado = resultados.find((item) => puntoDentroDeTamaulipas(Number(item.lat), Number(item.lon)) && esResultadoDeTamaulipas(item));
-    if (!resultado) throw new Error("No encontramos esa dirección dentro de Tamaulipas. Prueba con otro término.");
-    const lat = Number(resultado.lat);
-    const lon = Number(resultado.lon);
-    puntoSeleccionado.value = { lat, lon, address: resultado };
-    colocarMarcador(lat, lon);
-    mapa?.setView([lat, lon], Math.max(mapa.getZoom(), 16));
-  } catch (error) {
-    errorMapa.value = error.message || "No fue posible completar la búsqueda.";
-  } finally {
-    buscando.value = false;
-  }
-}
-
-function aplicarPunto() {
-  const punto = puntoSeleccionado.value;
-  if (!punto || !puntoDentroDeTamaulipas(punto.lat, punto.lon)) return;
-  const address = punto.address?.address || {};
-  const calle = address.road || address.pedestrian || address.residential || address.highway || address.path;
-  const localidad = address.city || address.town || address.village || address.municipality || address.city_district;
-  const colonia = address.suburb || address.neighbourhood || address.quarter || address.hamlet || address.locality;
-  const valores = {
-    latitud: punto.lat.toFixed(7),
-    longitud: punto.lon.toFixed(7),
-    calle,
-    municipio: address.municipality || address.county || address.city_district || address.city || address.town,
-    localidad,
-    colonia,
-    entre_calle: address.between || address.crossing,
-    y_calle: address.crossing,
-    brecha: address.track || address.path,
-    no_exterior: address.house_number,
-  };
-  for (const [campo, valor] of Object.entries(valores)) {
-    if (valor !== undefined && valor !== null && valor !== "") form.value[campo] = String(valor);
-  }
-  cerrarMapa();
 }
 
 async function cargar() {
@@ -529,7 +369,6 @@ async function guardarYContinuar() {
 }
 
 onMounted(cargar);
-onBeforeUnmount(cerrarMapa);
 </script>
 
 <style scoped>
@@ -594,20 +433,6 @@ onBeforeUnmount(cerrarMapa);
 .map-picker-trigger { display: inline-flex !important; visibility: visible; flex: 0 0 auto; min-height: 2rem; align-items: center; gap: .4rem; padding: .3rem .7rem; border: 1px solid #555; border-radius: 4px; background: #555; color: #fff; font-size: .68rem; font-weight: 700; white-space: nowrap; }
 .map-picker-trigger svg { display: block; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
 .map-picker-trigger:hover { background: #3f3f3f; }
-.map-modal-backdrop { position: fixed; z-index: 10000; inset: 0; display: grid; place-items: center; padding: 1rem; background: #101a1dcc; }
-.map-modal { display: grid; width: min(900px, 100%); max-height: min(760px, 94vh); grid-template-rows: auto auto auto minmax(260px, 1fr) auto; overflow: hidden; border-radius: 12px; background: #fff; box-shadow: 0 24px 70px #0005; color: #24342e; font-family: Arial, sans-serif; }
-.map-modal-header { display: flex; align-items: flex-start; justify-content: space-between; padding: 1rem 1.2rem .65rem; }
-.map-modal-eyebrow { margin: 0 0 .35rem; color: #666; font-size: .6rem; font-weight: 700; letter-spacing: .12em; }
-.map-modal-header h2 { margin: 0; font-size: 1rem; }
-.map-modal-close { width: 2rem; height: 2rem; border: 1px solid #dedede; border-radius: 7px; background: white; color: #454545; font-size: 1.35rem; }
-.map-search { display: flex; gap: .5rem; padding: .35rem 1.2rem; }
-.map-search input { flex: 1; min-width: 0; padding: .65rem .75rem; border: 1px solid #d1d1d1; border-radius: 6px; font-size: .8rem; }
-.map-search button,.map-apply { padding: .6rem 1rem; border: 1px solid #555; border-radius: 6px; background: #555; color: #fff; font-size: .72rem; font-weight: 700; }
-.map-search button:disabled,.map-apply:disabled { cursor: not-allowed; opacity: .5; }
-.map-message { min-height: 1.5rem; margin: .15rem 1.2rem .5rem; color: #666; font-size: .68rem; }.map-message-error { color: #a03737; }
-.map-canvas { min-height: 280px; width: 100%; background: #e7e7e7; }
-.map-modal-footer { display: flex; align-items: center; justify-content: space-between; gap: .75rem; padding: .8rem 1.2rem; color: #666; font-size: .62rem; }.map-modal-footer > div { display: flex; gap: .5rem; }.map-cancel { padding: .55rem .85rem; border: 1px solid #d8d8d8; border-radius: 6px; background: #fff; color: #454545; font-size: .7rem; }
-
 .ubicacion-coordenadas {
   padding: 0.65rem;
   border: 1px solid #e0e0e0;
@@ -825,12 +650,5 @@ onBeforeUnmount(cerrarMapa);
     gap: 0.5rem;
   }
 
-  .map-modal-backdrop { padding: .5rem; }
-  .map-modal { max-height: 96vh; grid-template-rows: auto auto auto minmax(240px, 1fr) auto; }
-  .map-modal-header,.map-search { padding-right: .8rem; padding-left: .8rem; }
-  .map-message { margin-right: .8rem; margin-left: .8rem; }
-  .map-modal-footer { align-items: flex-start; flex-direction: column; padding: .65rem .8rem; }
-  .map-modal-footer > div { width: 100%; }
-  .map-modal-footer button { flex: 1; }
 }
 </style>
