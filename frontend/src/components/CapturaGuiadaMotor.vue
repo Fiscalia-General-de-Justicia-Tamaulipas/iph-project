@@ -47,17 +47,29 @@
         </dl>
         <div v-if="resumenAviso" class="captura-guia-aviso" role="alert">
           <span>{{ resumenAviso }}</span>
-          <button v-if="resumenAvisoAccion" type="button" @click="$emit('receptor')">
+          <button v-if="resumenAvisoAccion" type="button" :disabled="guardando" @click="$emit('receptor')">
             {{ resumenAvisoAccion }}
           </button>
+          <div v-if="resumenAvisoAcciones.length" class="captura-guia-aviso-acciones">
+            <button
+              v-for="accion in resumenAvisoAcciones"
+              :key="accion.modulo"
+              type="button"
+              :disabled="guardando"
+              @click="$emit('accion-resumen', accion.modulo)"
+            >
+              {{ accion.etiqueta }}
+            </button>
+          </div>
         </div>
+        <p v-if="mensajeGuardado" class="captura-guia-exito" role="status">{{ mensajeGuardado }}</p>
         <p v-if="errorGuardado" class="captura-guia-error" role="alert">{{ errorGuardado }}</p>
         <div class="captura-guia-resumen-actions">
-          <button type="button" class="captura-guia-secundario" @click="$emit('revisar-formulario')">
+          <button type="button" class="captura-guia-secundario" :disabled="guardando" @click="$emit('revisar-formulario')">
             Revisar en formulario completo
           </button>
-          <button type="button" class="captura-guia-principal" :disabled="guardando" @click="$emit('guardar')">
-            {{ guardando ? "Guardando..." : "Guardar sección" }}
+          <button type="button" class="captura-guia-principal" :disabled="guardando || guardado" @click="$emit('guardar')">
+            {{ guardando ? "Guardando..." : guardado ? "Secciones guardadas" : errorGuardado ? "Reintentar guardado" : "Guardar captura" }}
           </button>
         </div>
       </div>
@@ -73,6 +85,78 @@
           <button type="button" class="captura-guia-principal" @click="responder('Continuar')">
             Continuar
           </button>
+        </template>
+
+        <template v-else-if="preguntaActual.tipo === 'ubicacion'">
+          <div v-if="ubicacionRegistrada" class="captura-guia-ubicacion-actual">
+            <p><strong>Ubicación ya registrada:</strong> {{ textoUbicacionActual }}</p>
+            <p v-if="estadoVerificacionUbicacion === 'pendiente'" role="status">
+              Ubicación pendiente de verificación.
+            </p>
+            <button type="button" class="captura-guia-principal" @click="conservarUbicacion">
+              Conservarla
+            </button>
+            <button type="button" class="captura-guia-secundario" @click="mapaAbierto = true">
+              Cambiar en mapa
+            </button>
+          </div>
+          <template v-else>
+            <button type="button" class="captura-guia-principal" @click="mapaAbierto = true">
+              Elegir en mapa
+            </button>
+            <button type="button" class="captura-guia-secundario" @click="abrirCapturaManual">
+              Escribir coordenadas
+            </button>
+            <button type="button" class="captura-guia-secundario" @click="omitirUbicacion">
+              Omitir
+            </button>
+          </template>
+
+          <div v-if="capturaManualUbicacion" class="captura-guia-coordenadas">
+            <label class="captura-guia-campo">
+              <span>Latitud</span>
+              <input v-model="latitudManual" type="text" inputmode="decimal" autocomplete="off" />
+            </label>
+            <label class="captura-guia-campo">
+              <span>Longitud</span>
+              <input v-model="longitudManual" type="text" inputmode="decimal" autocomplete="off" />
+            </label>
+            <button
+              type="button"
+              class="captura-guia-principal"
+              :disabled="respuestaProcesando"
+              @click="validarCoordenadasManuales"
+            >
+              {{ respuestaProcesando ? "Verificando..." : "Validar ubicación" }}
+            </button>
+          </div>
+
+          <InspeccionLugarMapa
+            :abierto="mapaAbierto"
+            :ubicacion-inicial="{ latitud: obtenerValor('inspeccion.latitud'), longitud: obtenerValor('inspeccion.longitud') }"
+            permitir-pendiente
+            mostrar-alternativa-manual
+            @cerrar="mapaAbierto = false"
+            @seleccionar="procesarUbicacionMapa"
+            @usar-coordenadas="abrirCapturaManualDesdeMapa"
+            @rechazar="rechazarUbicacionMapa"
+          />
+        </template>
+
+        <template v-else-if="preguntaActual.tipo === 'seleccion_botones'">
+          <div class="captura-guia-opciones-botones" role="group" :aria-label="textoActual">
+            <button
+              v-for="opcion in opcionesCatalogo"
+              :key="opcion.value"
+              type="button"
+              class="captura-guia-opcion"
+              :class="{ 'is-current': String(valorActualFormulario) === String(opcion.value) }"
+              :aria-pressed="String(valorActualFormulario) === String(opcion.value)"
+              @click="seleccionarOpcion(opcion.value)"
+            >
+              {{ opcion.label }}
+            </button>
+          </div>
         </template>
 
         <template v-else-if="esSugerencia && !modoManual">
@@ -127,6 +211,25 @@
           </button>
         </template>
 
+        <template v-else-if="preguntaActual.tipo === 'texto_largo'">
+          <label :for="`captura-${preguntaActual.id}`" class="captura-guia-campo">
+            <span>{{ etiquetaCampo }}</span>
+            <textarea
+              :id="`captura-${preguntaActual.id}`"
+              v-model="valorCaptura"
+              rows="6"
+              :required="Boolean(preguntaActual.obligatorio)"
+              :maxlength="longitudMaxima"
+            />
+            <small v-if="preguntaActual.maxlength" class="captura-guia-contador">
+              {{ valorCaptura.length }}/{{ preguntaActual.maxlength }}
+            </small>
+          </label>
+          <button type="button" class="captura-guia-principal" @click="capturarTexto">
+            Continuar
+          </button>
+        </template>
+
         <template v-else>
           <label :for="`captura-${preguntaActual.id}`" class="captura-guia-campo">
             <span>{{ etiquetaCampo }}</span>
@@ -136,6 +239,9 @@
               :type="tipoEntrada"
               :required="Boolean(preguntaActual.obligatorio)"
               :maxlength="longitudMaxima"
+              :min="preguntaActual.min"
+              :max="preguntaActual.max"
+              :step="preguntaActual.step"
               autocomplete="off"
             />
           </label>
@@ -153,6 +259,15 @@
         >
           {{ preguntaActual.accionSecundaria.etiqueta }}
         </button>
+        <button
+          v-if="preguntaActual.id === 'confirmar_ubicacion' && estadoVerificacionUbicacion === 'pendiente'"
+          type="button"
+          class="captura-guia-secundario"
+          :disabled="respuestaProcesando"
+          @click="reintentarVerificacionUbicacion"
+        >
+          Reintentar verificación
+        </button>
         <p v-if="errorValidacion" class="captura-guia-error" role="alert">{{ errorValidacion }}</p>
       </div>
     </div>
@@ -161,7 +276,7 @@
       <button
         type="button"
         class="captura-guia-atras"
-        :disabled="indiceActual === 0 && !modoManual"
+        :disabled="guardando || (indiceActual === 0 && !modoManual)"
         @click="atras"
       >
         Atrás
@@ -172,6 +287,11 @@
 
 <script setup>
 import { computed, nextTick, onMounted, ref, watch } from "vue";
+import InspeccionLugarMapa from "./InspeccionLugarMapa.vue";
+import {
+  camposDireccionMapa,
+  verificarCoordenadasTamaulipas,
+} from "../views/modulos/capturaGuiada/InspeccionLugarMapa";
 
 const props = defineProps({
   preguntas: { type: Array, required: true },
@@ -187,9 +307,20 @@ const props = defineProps({
     default: "Falta capturar los datos de quien recibe la puesta a disposición",
   },
   resumenAvisoAccion: { type: String, default: "Capturar receptor" },
+  resumenAvisoAcciones: { type: Array, default: () => [] },
+  mensajeGuardado: { type: String, default: "" },
+  guardado: { type: Boolean, default: false },
 });
 
-const emit = defineEmits(["actualizar", "guardar", "revisar-formulario", "receptor", "accion-secundaria"]);
+const emit = defineEmits([
+  "actualizar",
+  "guardar",
+  "revisar-formulario",
+  "receptor",
+  "accion-secundaria",
+  "accion-resumen",
+  "estado-ubicacion",
+]);
 
 const indiceActual = ref(0);
 const modoManual = ref(false);
@@ -201,6 +332,20 @@ const mensajes = ref([]);
 const chat = ref(null);
 const respuestaProcesando = ref(false);
 const filtroCatalogo = ref("");
+const mapaAbierto = ref(false);
+const capturaManualUbicacion = ref(false);
+const latitudManual = ref("");
+const longitudManual = ref("");
+const estadoVerificacionUbicacion = ref("");
+
+const ubicacionRegistrada = computed(() =>
+  Boolean(obtenerValor("inspeccion.latitud") && obtenerValor("inspeccion.longitud")),
+);
+const textoUbicacionActual = computed(() => {
+  const inspeccion = props.datos.inspeccion || {};
+  const direccion = [inspeccion.calle, inspeccion.colonia, inspeccion.municipio].filter(Boolean).join(", ");
+  return direccion || `${inspeccion.latitud}, ${inspeccion.longitud}`;
+});
 
 const preguntasActivas = computed(() => props.preguntas.filter((pregunta) =>
   pregunta.id === "resumen" ||
@@ -233,10 +378,13 @@ const textoActual = computed(() => textoPregunta(preguntaActual.value));
 const respuestaPrecargadaActual = computed(() => {
   const pregunta = preguntaActual.value;
   if (!pregunta) return "";
+  if (["saludo", "continuar", "resumen"].includes(pregunta.tipo)) return "";
   const respuestaInicial = obtenerRespuestaInicial(pregunta);
-  const valor = respuestasPrecargadas.value.has(pregunta.id)
+  const valor = Object.prototype.hasOwnProperty.call(respuestas.value, pregunta.id)
     ? respuestas.value[pregunta.id]
-    : respuestaInicial || (pregunta.campoFormulario ? obtenerValor(pregunta.campoFormulario) : "");
+    : respuestasPrecargadas.value.has(pregunta.id)
+      ? respuestas.value[pregunta.id]
+      : respuestaInicial || (pregunta.campoFormulario ? obtenerValor(pregunta.campoFormulario) : "");
   if (valor === "SI") return "Sí";
   if (valor === "NO") return "No";
   if (valor == null || valor === "") return "";
@@ -259,8 +407,11 @@ const esSugerencia = computed(() => {
 });
 
 const esSeleccionCatalogo = computed(() =>
-  ["seleccion_busqueda", "seleccion_dependiente"].includes(preguntaActual.value?.tipo),
+  ["seleccion_botones", "seleccion_busqueda", "seleccion_dependiente"].includes(preguntaActual.value?.tipo),
 );
+const valorActualFormulario = computed(() => preguntaActual.value?.campoFormulario
+  ? obtenerValor(preguntaActual.value.campoFormulario)
+  : "");
 const opcionesCatalogo = computed(() => {
   const pregunta = preguntaActual.value;
   if (!pregunta || !esSeleccionCatalogo.value) return [];
@@ -281,6 +432,8 @@ const opcionesCatalogoFiltradas = computed(() => {
 const tipoEntrada = computed(() => {
   if (preguntaActual.value?.tipo === "fecha") return "date";
   if (preguntaActual.value?.tipo === "hora") return "time";
+  if (preguntaActual.value?.tipo === "numero") return "number";
+  if (preguntaActual.value?.tipo === "url") return "url";
   return "text";
 });
 const longitudMaxima = computed(() =>
@@ -290,6 +443,8 @@ const etiquetaCampo = computed(() => {
   const etiquetas = {
     fecha: "Fecha",
     hora: "Hora",
+    numero: "Coordenada",
+    texto_largo: "Respuesta",
     texto: "Respuesta",
   };
   return etiquetas[preguntaActual.value?.tipo] || "Respuesta";
@@ -320,6 +475,174 @@ function desplazarAlFinal() {
   });
 }
 
+function actualizarEstadoUbicacion(estado) {
+  estadoVerificacionUbicacion.value = estado;
+  emit("estado-ubicacion", estado);
+}
+
+function limpiarDireccionDerivada() {
+  for (const campo of camposDireccionMapa()) {
+    establecerValor(`inspeccion.${campo}`, "");
+    delete respuestas.value[campo];
+    respuestasPrecargadas.value.delete(campo);
+    mensajes.value = mensajes.value.filter((mensaje) => !mensaje.id.startsWith(`${campo}-`));
+  }
+}
+
+function aplicarUbicacionVerificada(ubicacion) {
+  limpiarDireccionDerivada();
+  establecerValor("inspeccion.latitud", String(ubicacion.latitud));
+  establecerValor("inspeccion.longitud", String(ubicacion.longitud));
+  for (const campo of camposDireccionMapa()) {
+    const valor = ubicacion[campo];
+    if (!valor) continue;
+    establecerValor(`inspeccion.${campo}`, String(valor));
+    respuestas.value[campo] = String(valor);
+    respuestasPrecargadas.value.add(campo);
+  }
+  actualizarEstadoUbicacion(ubicacion.estadoValidacion);
+}
+
+async function registrarUbicacion(ubicacion, origen) {
+  aplicarUbicacionVerificada(ubicacion);
+  capturaManualUbicacion.value = false;
+  mapaAbierto.value = false;
+  respuestas.value.ubicacion = origen;
+  errorValidacion.value = "";
+  const respuesta = ubicacion.estadoValidacion === "pendiente"
+    ? `Coordenadas ${ubicacion.latitud}, ${ubicacion.longitud}. Ubicación pendiente de verificación.`
+    : `Ubicación validada: ${ubicacion.latitud}, ${ubicacion.longitud}.`;
+  await nextTick();
+  registrarMensaje(respuesta, preguntaActual.value);
+  avanzar();
+}
+
+async function procesarUbicacionMapa(ubicacion) {
+  await registrarUbicacion(ubicacion, "MAPA");
+}
+
+function rechazarUbicacionMapa({ latitud, longitud }) {
+  const latitudActual = Number(obtenerValor("inspeccion.latitud"));
+  const longitudActual = Number(obtenerValor("inspeccion.longitud"));
+  if (latitudActual !== latitud || longitudActual !== longitud) return;
+  limpiarDireccionDerivada();
+  establecerValor("inspeccion.latitud", "");
+  establecerValor("inspeccion.longitud", "");
+  respuestas.value.ubicacion = "RECHAZADA";
+  actualizarEstadoUbicacion("rechazada");
+  errorValidacion.value = "La ubicación fue rechazada porque Nominatim confirmó que está fuera de Tamaulipas.";
+}
+
+function abrirCapturaManual() {
+  latitudManual.value = obtenerValor("inspeccion.latitud") || "";
+  longitudManual.value = obtenerValor("inspeccion.longitud") || "";
+  capturaManualUbicacion.value = true;
+}
+
+function abrirCapturaManualDesdeMapa() {
+  mapaAbierto.value = false;
+  abrirCapturaManual();
+}
+
+async function validarCoordenadasManuales() {
+  errorValidacion.value = "";
+  const latitudTexto = latitudManual.value.trim().replace(",", ".");
+  const longitudTexto = longitudManual.value.trim().replace(",", ".");
+  const latitud = Number(latitudTexto);
+  const longitud = Number(longitudTexto);
+  if (!latitudTexto || !longitudTexto || !Number.isFinite(latitud) || !Number.isFinite(longitud)) {
+    errorValidacion.value = "Ingresa una latitud y longitud numéricas.";
+    return;
+  }
+
+  respuestaProcesando.value = true;
+  try {
+    const resultado = await verificarCoordenadasTamaulipas(latitud, longitud);
+    if (resultado.estado === "fuera_limites") {
+      errorValidacion.value = "Las coordenadas están fuera de los límites geográficos de Tamaulipas.";
+      return;
+    }
+    if (resultado.estado === "fuera_estado") {
+      errorValidacion.value = "La ubicación confirmada por Nominatim está fuera de Tamaulipas.";
+      return;
+    }
+    await registrarUbicacion({
+      latitud: latitud.toFixed(7),
+      longitud: longitud.toFixed(7),
+      ...resultado.direccion,
+      estadoValidacion: resultado.estado,
+    }, "MANUAL");
+  } finally {
+    respuestaProcesando.value = false;
+  }
+}
+
+async function reintentarVerificacionUbicacion() {
+  errorValidacion.value = "";
+  respuestaProcesando.value = true;
+  try {
+    const resultado = await verificarCoordenadasTamaulipas(
+      Number(obtenerValor("inspeccion.latitud")),
+      Number(obtenerValor("inspeccion.longitud")),
+    );
+    if (resultado.estado === "fuera_limites" || resultado.estado === "fuera_estado") {
+      limpiarDireccionDerivada();
+      establecerValor("inspeccion.latitud", "");
+      establecerValor("inspeccion.longitud", "");
+      actualizarEstadoUbicacion("rechazada");
+      errorValidacion.value = "La ubicación fue rechazada porque está fuera de Tamaulipas. Selecciona otra ubicación.";
+      irAPregunta("ubicacion");
+      return;
+    }
+    aplicarUbicacionVerificada({
+      latitud: obtenerValor("inspeccion.latitud"),
+      longitud: obtenerValor("inspeccion.longitud"),
+      ...resultado.direccion,
+      estadoValidacion: resultado.estado,
+    });
+    if (resultado.estado === "pendiente") {
+      errorValidacion.value = "La ubicación sigue pendiente de verificación. Conservé las coordenadas; puedes reintentar más tarde.";
+    }
+  } finally {
+    respuestaProcesando.value = false;
+  }
+}
+
+function marcarDireccionActualComoPrecargada() {
+  for (const campo of camposDireccionMapa()) {
+    const valor = obtenerValor(`inspeccion.${campo}`);
+    if (!valor) continue;
+    respuestas.value[campo] = String(valor);
+    respuestasPrecargadas.value.add(campo);
+  }
+}
+
+function conservarUbicacion() {
+  marcarDireccionActualComoPrecargada();
+  respuestas.value.ubicacion = "CONSERVAR";
+  if (!["validada", "pendiente"].includes(estadoVerificacionUbicacion.value)) {
+    actualizarEstadoUbicacion("existente");
+  }
+  registrarMensaje("Conservar ubicación ya registrada", preguntaActual.value);
+  irAPregunta("calle");
+}
+
+function omitirUbicacion() {
+  respuestas.value.ubicacion = "OMITIR";
+  actualizarEstadoUbicacion("omitida");
+  registrarMensaje("Omitir ubicación", preguntaActual.value);
+  irAPregunta("calle");
+}
+
+function irAPregunta(id) {
+  const indice = preguntasActivas.value.findIndex((pregunta) => pregunta.id === id);
+  if (indice < 0) return;
+  modoManual.value = false;
+  valorCaptura.value = "";
+  indiceActual.value = avanzarSobreRespuestasIniciales(indice);
+  desplazarAlFinal();
+}
+
 function obtenerRespuestaInicial(pregunta) {
   return typeof pregunta.respuestaInicial === "function"
     ? pregunta.respuestaInicial(props.datos, respuestas.value, props.contexto)
@@ -337,7 +660,7 @@ function avanzarSobreRespuestasIniciales(indice) {
     if (Object.prototype.hasOwnProperty.call(respuestas.value, pregunta.id)) break;
 
     const respuesta = obtenerRespuestaInicial(pregunta);
-    if (!["SI", "NO"].includes(respuesta)) break;
+    if (!["SI", "NO"].includes(respuesta) || pregunta.confirmarRespuestaInicial) break;
 
     respuestas.value[pregunta.id] = respuesta;
     respuestasPrecargadas.value.add(pregunta.id);
@@ -385,6 +708,7 @@ function aceptarSugerencia() {
 
 async function responderSiNo(valor) {
   const pregunta = preguntaActual.value;
+  const destinoConfigurado = valor === "SI" ? pregunta.destinoSi : pregunta.destinoNo;
   respuestaProcesando.value = true;
   errorValidacion.value = "";
   try {
@@ -416,7 +740,23 @@ async function responderSiNo(valor) {
     }
 
     registrarMensaje(valor === "SI" ? "Sí" : "No");
-    avanzar();
+    if (destinoConfigurado) {
+      await nextTick();
+      const destino = typeof destinoConfigurado === "function"
+        ? destinoConfigurado(props.datos, respuestas.value, props.contexto)
+        : destinoConfigurado;
+      const indiceDestino = preguntasActivas.value.findIndex((item) => item.id === destino);
+      if (indiceDestino >= 0) {
+        modoManual.value = false;
+        valorCaptura.value = "";
+        indiceActual.value = indiceDestino;
+        desplazarAlFinal();
+      } else {
+        avanzar();
+      }
+    } else {
+      avanzar();
+    }
   } catch (error) {
     console.error("No se pudo verificar el cambio de respuesta:", error);
     errorValidacion.value = error.response?.data?.msg || error.message || "No se pudo verificar la información guardada. Inténtalo de nuevo.";
@@ -465,11 +805,40 @@ function capturarTexto() {
     errorValidacion.value = "Este dato es obligatorio.";
     return;
   }
+  if (pregunta.tipo === "numero" && valor !== "") {
+    const numero = Number(valor);
+    if (!Number.isFinite(numero) || (pregunta.min != null && numero < pregunta.min)
+      || (pregunta.max != null && numero > pregunta.max)) {
+      errorValidacion.value = `Ingresa un número válido${pregunta.min != null && pregunta.max != null
+        ? ` entre ${pregunta.min} y ${pregunta.max}`
+        : ""}.`;
+      return;
+    }
+  }
+  if (pregunta.tipo === "url" && valor) {
+    try {
+      const url = new URL(valor);
+      if (!["http:", "https:"].includes(url.protocol)) throw new Error("Protocolo no válido");
+    } catch {
+      errorValidacion.value = "Ingresa una URL válida.";
+      return;
+    }
+  }
   if (pregunta.campoFormulario) {
     const valorAnterior = obtenerValor(pregunta.campoFormulario);
     establecerValor(pregunta.campoFormulario, valor);
     if (valorAnterior !== valor) {
-      for (const ruta of pregunta.limpiarCampos || []) establecerValor(ruta, "");
+      for (const ruta of pregunta.limpiarCampos || []) {
+        establecerValor(ruta, "");
+        for (const preguntaDependiente of props.preguntas) {
+          if (preguntaDependiente.campoFormulario !== ruta) continue;
+          delete respuestas.value[preguntaDependiente.id];
+          respuestasPrecargadas.value.delete(preguntaDependiente.id);
+          mensajes.value = mensajes.value.filter((mensaje) =>
+            !mensaje.id.startsWith(`${preguntaDependiente.id}-`),
+          );
+        }
+      }
       for (const id of pregunta.limpiarPreguntasDependientes || []) {
         delete respuestas.value[id];
         respuestasPrecargadas.value.delete(id);
@@ -481,8 +850,21 @@ function capturarTexto() {
   avanzar();
 }
 
+function seleccionarOpcion(valor) {
+  valorCaptura.value = valor;
+  capturarTexto();
+}
+
 function atras() {
   errorValidacion.value = "";
+  if (mapaAbierto.value) {
+    mapaAbierto.value = false;
+    return;
+  }
+  if (capturaManualUbicacion.value) {
+    capturaManualUbicacion.value = false;
+    return;
+  }
   if (modoManual.value) {
     modoManual.value = false;
     valorCaptura.value = "";
@@ -491,10 +873,6 @@ function atras() {
   if (indiceActual.value <= 0) return;
 
   const anteriorId = preguntasActivas.value[indiceActual.value - 1]?.id;
-  if (anteriorId) {
-    delete respuestas.value[anteriorId];
-    respuestasPrecargadas.value.delete(anteriorId);
-  }
   modoManual.value = false;
   nextTick(() => {
     const nuevoIndice = preguntasActivas.value.findIndex((pregunta) => pregunta.id === anteriorId);
@@ -662,6 +1040,30 @@ onMounted(() => {
   color: #fff;
 }
 
+.captura-guia-opciones-botones {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 170px), 1fr));
+  gap: 0.55rem;
+}
+
+.captura-guia-opcion {
+  min-height: 44px;
+  padding: 0.65rem 0.75rem;
+  border: 1px solid var(--guinda-chat);
+  border-radius: 8px;
+  background: #fff;
+  color: var(--guinda-chat);
+  font-size: 0.75rem;
+  font-weight: 800;
+}
+
+.captura-guia-opcion.is-current,
+.captura-guia-opcion:hover {
+  background: var(--guinda-chat);
+  color: #fff;
+}
+
 .captura-guia-secundario,
 .captura-guia-atras {
   border: 1px solid #cfcfcf;
@@ -678,7 +1080,34 @@ onMounted(() => {
   font-weight: 700;
 }
 
-.captura-guia-campo input {
+.captura-guia-ubicacion-actual,
+.captura-guia-coordenadas {
+  display: grid;
+  width: 100%;
+  gap: 0.55rem;
+}
+
+.captura-guia-ubicacion-actual p {
+  margin: 0;
+  color: #555;
+  font-size: 0.78rem;
+  line-height: 1.45;
+}
+
+.captura-guia-coordenadas {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 0.75rem;
+  border: 1px solid #dedede;
+  border-radius: 8px;
+  background: #fff;
+}
+
+.captura-guia-coordenadas button {
+  grid-column: 1 / -1;
+}
+
+.captura-guia-campo input,
+.captura-guia-campo textarea {
   width: 100%;
   min-height: 44px;
   padding: 0.6rem 0.75rem;
@@ -687,6 +1116,13 @@ onMounted(() => {
   background: #fff;
   color: #292929;
   font-size: 0.85rem;
+}
+
+.captura-guia-contador {
+  justify-self: end;
+  color: #777;
+  font-size: 0.7rem;
+  font-weight: 400;
 }
 
 .captura-guia-catalogo {
@@ -751,8 +1187,8 @@ onMounted(() => {
 
 .captura-guia-aviso {
   display: flex;
-  align-items: center;
-  justify-content: space-between;
+  flex-wrap: wrap;
+  align-items: flex-start;
   gap: 0.75rem;
   margin: 0.8rem 0 0;
   padding: 0.65rem 0.75rem;
@@ -761,6 +1197,10 @@ onMounted(() => {
   color: #5c293f;
   font-size: 0.75rem;
   font-weight: 700;
+}
+
+.captura-guia-aviso > span {
+  flex: 1 1 100%;
 }
 
 .captura-guia-aviso button {
@@ -773,6 +1213,22 @@ onMounted(() => {
   color: var(--guinda-chat);
   font-size: 0.72rem;
   font-weight: 800;
+}
+
+.captura-guia-aviso-acciones {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem;
+}
+
+.captura-guia-exito {
+  margin: 0.8rem 0 0;
+  padding: 0.7rem 0.8rem;
+  border: 1px solid #b9d8c5;
+  border-radius: 8px;
+  background: #edf8f0;
+  color: #245b35;
+  font-size: 0.78rem;
 }
 
 .captura-guia-resumen-actions {
@@ -827,6 +1283,10 @@ onMounted(() => {
   .captura-guia-respuestas button,
   .captura-guia-resumen-actions button {
     flex: 1 1 150px;
+  }
+
+  .captura-guia-coordenadas {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .captura-guia-resumen dl {

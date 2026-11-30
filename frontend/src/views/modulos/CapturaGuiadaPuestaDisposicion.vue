@@ -4,10 +4,13 @@
     :datos="datos"
     :contexto="contexto"
     :inicio-pregunta-id="iniciarEnAnexos ? 'anexo_a' : ''"
-    titulo="Puesta a disposición y primer respondiente"
+    titulo="Puesta a disposición, primer respondiente y conocimiento del hecho"
     :resumen-items="resumenItems"
     :resumen-aviso="resumenAviso"
     :resumen-aviso-accion="resumenAvisoAccion"
+    :resumen-aviso-acciones="resumenAvisoAcciones"
+    :mensaje-guardado="mensajeGuardado"
+    :guardado="guardado"
     :guardando="guardando"
     :error-guardado="errorGuardado || errorGuardadoExterno"
     @actualizar="actualizarCampo"
@@ -15,6 +18,8 @@
     @accion-secundaria="manejarAccionSecundaria"
     @revisar-formulario="revisarFormularioCompleto"
     @receptor="manejarAvisoResumen"
+    @accion-resumen="emit('abrir-modulo', $event)"
+    @estado-ubicacion="estadoValidacionUbicacion = $event"
   />
 </template>
 
@@ -30,14 +35,25 @@ import preguntasSeccion, {
 import { anexos } from "./capturaGuiada/anexos.js";
 import preguntasPolicias from "./capturaGuiada/PoliciasPreguntas";
 import { instituciones } from "./capturaGuiada/PoliciasCatalogos";
+import preguntasConocimiento from "./capturaGuiada/ConocimientoHechoPreguntas";
+import { opcionesConocimiento } from "./capturaGuiada/ConocimientoHechoCatalogos";
+import preguntasInspeccion from "./capturaGuiada/InspeccionLugarPreguntas";
+import { crearPreguntasNarracion } from "./capturaGuiada/NarracionPreguntas";
 
 const props = defineProps({
   iphId: { type: [String, Number], required: true },
   iph: { type: Object, default: null },
   form: { type: Object, required: true },
   formPolicias: { type: Object, required: true },
+  formConocimiento: { type: Object, required: true },
+  formInspeccion: { type: Object, required: true },
+  formNarracion: { type: Object, required: true },
   contextoPolicias: { type: Object, default: () => ({}) },
+  contextoConocimiento: { type: Object, default: () => ({}) },
+  erroresCargaSecciones: { type: Object, default: () => ({}) },
   guardarCompleto: { type: Function, required: true },
+  mensajeGuardado: { type: String, default: "" },
+  guardado: { type: Boolean, default: false },
   iniciarEnAnexos: { type: Boolean, default: false },
   respuestasAnexos: { type: Object, required: true },
   confirmarCambioAnexo: { type: Function, required: true },
@@ -48,29 +64,34 @@ const emit = defineEmits([
   "guardar",
   "actualizar-anexo",
   "actualizar-policia",
+  "actualizar-conocimiento",
+  "actualizar-inspeccion",
+  "actualizar-narracion",
   "ningun-anexo",
   "revisar-formulario",
   "revisar-seccion2",
   "receptor",
+  "abrir-modulo",
 ]);
 
 const auth = useAuthStore();
 const guardando = ref(false);
 const errorGuardado = ref("");
+const estadoValidacionUbicacion = ref("");
 const form = props.form;
 
-function prefijarPregunta(pregunta) {
+function prefijarPregunta(pregunta, prefijo = "policias") {
   const prefijada = { ...pregunta };
-  if (prefijada.campoFormulario) prefijada.campoFormulario = `policias.${prefijada.campoFormulario}`;
+  if (prefijada.campoFormulario) prefijada.campoFormulario = `${prefijo}.${prefijada.campoFormulario}`;
   if (prefijada.limpiarCampos) {
-    prefijada.limpiarCampos = prefijada.limpiarCampos.map((ruta) => `policias.${ruta}`);
+    prefijada.limpiarCampos = prefijada.limpiarCampos.map((ruta) => `${prefijo}.${ruta}`);
   }
   if (prefijada.alResponder) {
     const alResponder = prefijada.alResponder;
     prefijada.alResponder = async (...argumentos) => {
       const cambios = await alResponder(...argumentos);
       return Object.fromEntries(Object.entries(cambios || {}).map(([ruta, valor]) => [
-        `policias.${ruta}`,
+        `${prefijo}.${ruta}`,
         valor,
       ]));
     };
@@ -80,7 +101,7 @@ function prefijarPregunta(pregunta) {
       ...prefijada.accionSecundaria,
       actualizar: Object.fromEntries(
         Object.entries(prefijada.accionSecundaria.actualizar).map(([ruta, valor]) => [
-          `policias.${ruta}`,
+          `${prefijo}.${ruta}`,
           valor,
         ]),
       ),
@@ -89,7 +110,7 @@ function prefijarPregunta(pregunta) {
   return prefijada;
 }
 
-const preguntas = [
+const preguntas = computed(() => [
   ...preguntasSeccion.slice(0, -1),
   {
     id: "inicio_anexos",
@@ -127,14 +148,28 @@ const preguntas = [
     pregunta: "Terminamos la Sección 1. Sigue la Sección 2: Primer respondiente.",
     tipo: "continuar",
   },
-  ...preguntasPolicias.slice(0, -1).map(prefijarPregunta),
-  preguntasPolicias[preguntasPolicias.length - 1],
-];
+  ...preguntasPolicias.slice(0, -1).map((pregunta) => prefijarPregunta(pregunta)),
+  ...preguntasConocimiento.slice(0, -1).map((pregunta) =>
+    prefijarPregunta(pregunta, "conocimiento")),
+  ...preguntasInspeccion.slice(0, -1).map((pregunta) =>
+    prefijarPregunta(pregunta, "inspeccion")),
+  ...crearPreguntasNarracion(props.formNarracion.bienes.length)
+    .slice(0, -1)
+    .map((pregunta) => prefijarPregunta(pregunta, "narracion")),
+  {
+    ...preguntasPolicias[preguntasPolicias.length - 1],
+    pregunta: "Revisa las respuestas capturadas de las Secciones 1 a 5.",
+  },
+]);
 
 const datos = computed(() => ({
   ...form,
   ...props.formPolicias,
+  ...props.formConocimiento,
   policias: props.formPolicias,
+  conocimiento: props.formConocimiento,
+  inspeccion: props.formInspeccion,
+  narracion: props.formNarracion,
   anexos: Object.fromEntries(anexos.map(({ clave }) => [
     clave,
     {
@@ -184,13 +219,19 @@ const contexto = computed(() => ({
   folio: props.iph?.folio_interno || props.iph?.IPH || props.iph?.folio || props.iphId,
   fechaHoy: fechaHoyLocal(),
   horaActual: horaActualLocal(),
+  fechaPuesta: form.fecha,
+  horaPuesta: form.hora,
+  fechaConocimiento: props.formConocimiento.fecha_conocimiento,
+  horaConocimiento: props.formConocimiento.hora_conocimiento,
   confirmarCambioAnexo: props.confirmarCambioAnexo,
   nombres: nombresSesion.value,
   primerApellido: primerApellidoSesion.value,
   segundoApellido: segundoApellidoSesion.value,
   adscripcion: adscripcionSesion.value,
   cargo: cargoSesion.value,
+  estadoValidacionUbicacion: estadoValidacionUbicacion.value,
   ...props.contextoPolicias,
+  ...props.contextoConocimiento,
 }));
 
 const resumenItems = computed(() => {
@@ -245,6 +286,122 @@ const resumenItems = computed(() => {
         ? props.formPolicias.cantidad_elementos || "Pendiente en formulario completo"
         : "No aplica",
     },
+    {
+      etiqueta: "Sección 3 · Cómo se enteró",
+      valor: props.formConocimiento.como_se_entero
+        ? opcionesConocimiento.find((item) => item.value === props.formConocimiento.como_se_entero)?.label
+        || props.formConocimiento.como_se_entero
+        : "Sin capturar",
+    },
+    {
+      etiqueta: "Sección 3 · Número 911",
+      valor: props.formConocimiento.como_se_entero === "llamada_emergencia"
+        ? props.formConocimiento.numero_911 || "Sin capturar"
+        : "No aplica",
+    },
+    {
+      etiqueta: "Sección 3 · Fecha de conocimiento",
+      valor: formatFecha(props.formConocimiento.fecha_conocimiento) || "Sin capturar",
+    },
+    {
+      etiqueta: "Sección 3 · Hora de conocimiento",
+      valor: props.formConocimiento.hora_conocimiento || "Sin capturar",
+    },
+    {
+      etiqueta: "Sección 3 · Fecha de arribo al lugar",
+      valor: formatFecha(props.formConocimiento.fecha_arribo) || "Sin capturar",
+    },
+    {
+      etiqueta: "Sección 3 · Hora de arribo al lugar",
+      valor: props.formConocimiento.hora_arribo || "Sin capturar",
+    },
+    ...[
+      ["Calle / tramo", "calle"],
+      ["Número exterior", "no_exterior"],
+      ["Colonia", "colonia"],
+      ["Municipio", "municipio"],
+      ["Localidad", "localidad"],
+      ["Entre calle", "entre_calle"],
+      ["Y calle", "y_calle"],
+      ["Brecha", "brecha"],
+      ["Kilómetro", "kilometro"],
+      ["Manzana", "manzana"],
+      ["Lote", "lote"],
+      ["Latitud", "latitud"],
+      ["Longitud", "longitud"],
+      ["Referencias", "referencias"],
+      ["Fecha de inspección", "fecha_inspeccion"],
+      ["Hora de inspección", "hora_inspeccion"],
+      ["Tipo de lugar", "tipo_lugar"],
+      ["Tipo de suelo", "tipo_suelo"],
+      ["Condiciones del suelo", "condiciones_suelo"],
+      ["Clima", "clima"],
+      ["Iluminación", "iluminacion"],
+      ["URL del croquis", "croquis_imagen_url"],
+    ].map(([etiqueta, campo]) => ({
+      etiqueta: `Sección 4 · ${etiqueta}`,
+      valor: props.formInspeccion[campo] || "Sin capturar",
+    })),
+    {
+      etiqueta: "Sección 4 · Verificación de ubicación",
+      valor: ({
+        validada: "Validada por Nominatim",
+        pendiente: "Pendiente de verificación",
+        existente: "Ubicación ya registrada; no se verificó de nuevo",
+        omitida: "Omitida",
+        rechazada: "Rechazada",
+      })[estadoValidacionUbicacion.value] || "Sin verificación en esta captura",
+    },
+    ...[
+      ["¿Realizó la inspección?", "realizo_inspeccion"],
+      ["¿Encontró algún objeto?", "encontro_objeto"],
+      ["¿Preservó el lugar?", "preservo_lugar"],
+      ["¿Realizó la priorización?", "realizo_priorizacion"],
+    ].map(([etiqueta, campo]) => ({
+      etiqueta: `Sección 4 · ${etiqueta}`,
+      valor: props.formInspeccion[campo] === true
+        ? "Sí"
+        : props.formInspeccion[campo] === false
+          ? "No"
+          : "Sin capturar",
+    })),
+    {
+      etiqueta: "Sección 4 · Tipo de riesgo",
+      valor: props.formInspeccion.tipo_riesgo || "Sin riesgo",
+    },
+    {
+      etiqueta: "Sección 4 · Especificación del riesgo",
+      valor: props.formInspeccion.tipo_riesgo
+        ? props.formInspeccion.especifique_riesgo || "Sin capturar"
+        : "No aplica",
+    },
+    {
+      etiqueta: `Sección 5 · Narrativa (${props.formNarracion.narrativa.length}/2507)`,
+      valor: props.formNarracion.narrativa || "Sin capturar",
+    },
+    { etiqueta: "Sección 5 · Primer apellido del narrador", valor: props.formNarracion.datos.primer_apellido || "Sin capturar" },
+    { etiqueta: "Sección 5 · Segundo apellido del narrador", valor: props.formNarracion.datos.segundo_apellido || "No aplica" },
+    { etiqueta: "Sección 5 · Nombre(s) del narrador", valor: props.formNarracion.datos.nombres || "Sin capturar" },
+    { etiqueta: "Sección 5 · Adscripción del narrador", valor: props.formNarracion.datos.adscripcion || "Sin capturar" },
+    { etiqueta: "Sección 5 · Cargo/grado del narrador", valor: props.formNarracion.datos.cargo || "Sin capturar" },
+    {
+      etiqueta: "Sección 5 · Firma",
+      valor: props.formNarracion.datos.firmo === true
+        ? "Sí"
+        : props.formNarracion.datos.firmo === false
+          ? "No"
+          : "Sin capturar",
+    },
+    {
+      etiqueta: "Sección 5 · Clasificación del delito",
+      valor: props.formNarracion.bienes.length
+        ? props.formNarracion.bienes.map((delito) =>
+          [delito.bien_juridico, delito.tipo_delito, delito.subtipo_delito, delito.especifica]
+            .filter(Boolean)
+            .join(" / "),
+        ).join("; ")
+        : "Ninguna",
+    },
   ];
 });
 
@@ -270,8 +427,24 @@ const resumenAviso = computed(() => {
   ) {
     avisos.push("Falta indicar cuántos elementos arribaron (de 2 a 999) en el formulario completo.");
   }
+  avisos.push("Estas pestañas no se capturan en la captura guiada: Acta de noticia, Acciones realizadas y Actuaciones. Si hay que llenarlas, complétalas en el formulario completo.");
+  if (props.contextoConocimiento.errorCarga) {
+    avisos.push(props.contextoConocimiento.errorCarga);
+  }
+  for (const [seccion, error] of Object.entries(props.erroresCargaSecciones)) {
+    if (error) avisos.push(`${seccion}: ${error}`);
+  }
+  if (estadoValidacionUbicacion.value === "pendiente") {
+    avisos.push("La ubicación está pendiente de verificación por Nominatim. Se conservaron las coordenadas y no se completó la dirección.");
+  }
   return avisos.join(" ");
 });
+const resumenAvisoAcciones = [
+  { etiqueta: "Abrir Acta de noticia", modulo: "acta_noticia" },
+  { etiqueta: "Abrir Acciones realizadas", modulo: "acciones_realizadas" },
+  { etiqueta: "Abrir Actuaciones", modulo: "actuaciones" },
+  { etiqueta: "Abrir mapa y georreferenciación", modulo: "inspeccion_lugar" },
+];
 const resumenAvisoAccion = computed(() => {
   if (
     props.formPolicias.arribo_multiple === "SI"
@@ -298,9 +471,25 @@ function establecerRuta(ruta, valor) {
 }
 
 function actualizarCampo({ ruta, valor }) {
+  errorGuardado.value = "";
   const campoPolicia = ruta.match(/^policias\.(.+)$/);
   if (campoPolicia) {
     emit("actualizar-policia", { ruta: campoPolicia[1], valor });
+    return;
+  }
+  const campoConocimiento = ruta.match(/^conocimiento\.(.+)$/);
+  if (campoConocimiento) {
+    emit("actualizar-conocimiento", { ruta: campoConocimiento[1], valor });
+    return;
+  }
+  const campoInspeccion = ruta.match(/^inspeccion\.(.+)$/);
+  if (campoInspeccion) {
+    emit("actualizar-inspeccion", { ruta: campoInspeccion[1], valor });
+    return;
+  }
+  const campoNarracion = ruta.match(/^narracion\.(.+)$/);
+  if (campoNarracion) {
+    emit("actualizar-narracion", { ruta: campoNarracion[1], valor });
     return;
   }
   const coincideAnexo = ruta.match(/^anexos\.([A-G])\.entregado$/);
@@ -327,26 +516,23 @@ function validarObligatorios() {
 }
 
 async function guardar() {
-  const error = validarObligatorios();
-  if (error) {
-    errorGuardado.value = error;
-    return;
-  }
-
+  const validacionSeccion1 = validarObligatorios();
   guardando.value = true;
   errorGuardado.value = "";
   try {
-    await props.guardarCompleto();
+    const resultado = await props.guardarCompleto({ validacionSeccion1 });
+    if (!resultado?.ok) {
+      errorGuardado.value = resultado?.mensaje || "No se completó el guardado. Revisa las secciones pendientes.";
+    }
   } catch (error) {
-    errorGuardado.value = error.response?.data?.msg || error.message
-      || "No se pudo guardar la Sección 1 y la Sección 2.";
+    errorGuardado.value = "No se pudo completar el guardado. Tus respuestas siguen en esta captura; vuelve a intentarlo.";
   } finally {
     guardando.value = false;
   }
 }
 
 function revisarFormularioCompleto() {
-  emit("revisar-seccion2");
+  emit("abrir-modulo", "conocimiento_hecho");
 }
 
 function manejarAvisoResumen() {

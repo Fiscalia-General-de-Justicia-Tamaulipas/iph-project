@@ -378,7 +378,9 @@ function actualizarCampo({ ruta, valor }) {
 }
 
 async function guardarCapturaGuiada() {
-  await guardarSeccion({ capturaGuiada: true });
+  if (await guardarSeccion({ capturaGuiada: true })) {
+    emit("siguiente", { modoCaptura: "guiada" });
+  }
 }
 
 async function cargar() {
@@ -463,10 +465,14 @@ async function siguiente() {
   const tieneDatos = form.value.nombres || form.value.primer_apellido || form.value.segundo_apellido
     || form.value.institucion || form.value.grado_cargo || form.value.unidad_arribo;
   if (tieneDatos) {
-    if (!formulario.value?.reportValidity()) return;
-    if (!await guardarSeccion()) return;
+    if (capturaGuiada.value) {
+      if (!await guardarSeccion({ capturaGuiada: true })) return;
+    } else {
+      if (!formulario.value?.reportValidity()) return;
+      if (!await guardarSeccion()) return;
+    }
   }
-  emit("siguiente");
+  emit("siguiente", { modoCaptura: capturaGuiada.value ? "guiada" : "tradicional" });
 }
 
 async function eliminar(id) {

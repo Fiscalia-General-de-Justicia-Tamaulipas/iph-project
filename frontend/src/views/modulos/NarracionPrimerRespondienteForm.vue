@@ -127,8 +127,17 @@
 
 <script setup>
 import { computed, onMounted, ref } from "vue";
-import api from "../../store/api";
-import { guardarCaptura, leerCaptura } from "../../store/capturas";
+import {
+  bienesJuridicos,
+  subtiposDelitoParaTipo,
+  tiposDelitoParaBien,
+} from "./capturaGuiada/NarracionCatalogos";
+import {
+  cargarNarracion,
+  crearFormularioNarracion,
+  guardarComplementoNarracion,
+  guardarNarrativa,
+} from "./capturaGuiada/NarracionPersistencia";
 
 const props = defineProps({ iphId: { type: [String, Number], required: true } });
 const emit = defineEmits(["guardado", "siguiente"]);
@@ -138,15 +147,9 @@ const errorCarga = ref("");
 const errorGuardado = ref("");
 const guardado = ref("");
 const form = ref({ narrativa: "" });
-const datos = ref({
-  primer_apellido: "",
-  segundo_apellido: "",
-  nombres: "",
-  adscripcion: "",
-  cargo: "",
-  firmo: false,
-});
+const datos = ref(crearFormularioNarracion().datos);
 const bienes = ref([]);
+const complementoOriginal = ref({});
 const bienActual = ref({
   bien_juridico: "",
   tipo_delito: "",
@@ -154,52 +157,8 @@ const bienActual = ref({
   especifica: "",
 });
 const storageKey = `iph-pruebas:${props.iphId}:seccion-5`;
-const bienesJuridicos = [
-  "LA VIDA Y LA INTEGRIDAD CORPORAL",
-  "LA LIBERTAD PERSONAL",
-  "LA LIBERTAD Y LA SEGURIDAD SEXUAL",
-  "EL PATRIMONIO",
-  "LA FAMILIA",
-  "LA SOCIEDAD",
-  "DELITOS QUE ATENTAN CONTRA OTROS BIENES JURÍDICOS AFECTADOS (DEL FUERO COMÚN)",
-  "DELITOS CONTRA LA SEGURIDAD PÚBLICA",
-  "DELITOS CONTRA LA AUTORIDAD",
-  "ATAQUES A LAS VÍAS DE COMUNICACIÓN Y VIOLACIÓN O RETENCIÓN DE CORRESPONDENCIA",
-  "EL CORRECTO FUNCIONAMIENTO DE LA ADMINISTRACIÓN PÚBLICA",
-  "LA SEGURIDAD PÚBLICA",
-  "SEGURIDAD DE LAS INSTITUCIONES DEL ESTADO Y LA FE PÚBLICA",
-  "LA SEGURIDAD DE LAS VÍAS DE COMUNICACIÓN Y DE LOS MEDIOS DE TRANSPORTE PÚBLICO",
-  "LIBERTAD, LA SEGURIDAD Y LA TRANQUILIDAD DE LAS PERSONAS",
-  "LA SEGURIDAD Y EL CORRECTO FUNCIONAMIENTO DEL SERVICIO PÚBLICO",
-  "LA SEGURIDAD DE LAS PERSONAS",
-  "OTRO",
-  "LA SEGURIDAD PÚBLICA Y LA SEGURIDAD DEL ESTADO",
-];
-const delitosPatrimonio = [
-  "ROBO A CASA HABITACIÓN",
-  "ROBO DE VEHÍCULO AUTOMOTOR",
-  "ROBO DE AUTOPARTES",
-  "ROBO A TRANSPORTISTA",
-  "ROBO A TRANSEÚNTE EN VÍA PÚBLICA",
-  "ROBO A TRANSEÚNTE EN ESPACIO ABIERTO AL PÚBLICO",
-  "ROBO EN TRANSPORTE PÚBLICO INDIVIDUAL",
-  "ROBO EN TRANSPORTE PÚBLICO COLECTIVO",
-  "ROBO EN TRANSPORTE INDIVIDUAL",
-  "ROBO A INSTITUCIÓN BANCARIA",
-  "ROBO A NEGOCIO",
-  "ROBO DE GANADO",
-  "ROBO DE MAQUINARIA",
-  "OTROS ROBOS",
-  "FRAUDE",
-  "EXTORSIÓN",
-  "DAÑO A LA PROPIEDAD",
-  "DESPOJO",
-  "OTROS DELITOS CONTRA EL PATRIMONIO",
-];
-const tiposDelito = computed(() => bienActual.value.bien_juridico === "EL PATRIMONIO" ? delitosPatrimonio : []);
-const subtiposDelito = computed(() => bienActual.value.tipo_delito === "OTROS DELITOS CONTRA EL PATRIMONIO"
-  ? ["OTROS DELITOS CONTRA EL PATRIMONIO NO CONSIDERADOS EN LAS CATEGORÍAS PREVIAS"]
-  : []);
+const tiposDelito = computed(() => tiposDelitoParaBien(bienActual.value.bien_juridico));
+const subtiposDelito = computed(() => subtiposDelitoParaTipo(bienActual.value.tipo_delito));
 
 function cambiarBienJuridico() {
   bienActual.value.tipo_delito = "";
@@ -213,24 +172,19 @@ function cambiarTipoDelito() {
 async function cargar() {
   errorCarga.value = "";
   try {
-    const { data } = await api.get(`/iph/${props.iphId}/narracion_primer_respondiente`);
-    form.value.narrativa = data?.narrativa ?? data?.NARRATIVA ?? data?.descripcion ?? data?.DESCRIPCION ?? "";
-  } catch (error) {
-    console.error("No se pudo cargar la narrativa de la sección 5:", error);
-    errorCarga.value = error.response?.data?.msg || "No se pudo cargar la narrativa guardada en el servidor.";
-  }
-
-  try {
-    const extra = await leerCaptura(props.iphId, "seccion_5_complemento", storageKey);
-    if (!extra) return;
-    if (!extra || typeof extra !== "object" || !Array.isArray(extra.bienes)) {
-      throw new Error("Los datos complementarios no tienen el formato esperado.");
+    const resultado = await cargarNarracion(props.iphId, storageKey);
+    form.value.narrativa = resultado.formulario.narrativa;
+    datos.value = resultado.formulario.datos;
+    bienes.value = resultado.formulario.bienes;
+    complementoOriginal.value = resultado.complementoOriginal;
+    if (resultado.errores.length) {
+      errorCarga.value = resultado.errores
+        .map(({ parte, error }) => `No se pudo cargar ${parte} de la Sección 5: ${error.response?.data?.msg || error.message}`)
+        .join(" ");
     }
-    datos.value = { ...datos.value, ...extra.datos };
-    bienes.value = extra.bienes;
   } catch (error) {
-    console.error("No se pudieron cargar los datos complementarios de prueba:", error);
-    errorCarga.value = error.response?.data?.msg || "No se pudieron leer los datos complementarios de la Sección 5 desde el servidor.";
+    console.error("No se pudo cargar la sección 5:", error);
+    errorCarga.value = error.response?.data?.msg || "No se pudo cargar la Sección 5 guardada.";
   }
 }
 
@@ -249,11 +203,12 @@ async function guardar() {
   errorGuardado.value = "";
   guardado.value = "";
   try {
-    await api.put(`/iph/${props.iphId}/narracion_primer_respondiente`, {
-      narrativa: form.value.narrativa,
-    });
-
-    await guardarCaptura(props.iphId, "seccion_5_complemento", { datos: datos.value, bienes: bienes.value });
+    await guardarNarrativa(props.iphId, form.value.narrativa);
+    complementoOriginal.value = await guardarComplementoNarracion(
+      props.iphId,
+      { datos: datos.value, bienes: bienes.value },
+      complementoOriginal.value,
+    );
     guardado.value = "Narrativa y datos complementarios guardados en el servidor.";
     emit("guardado");
   } catch (error) {
