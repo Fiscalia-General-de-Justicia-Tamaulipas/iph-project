@@ -336,10 +336,10 @@ class InspeccionLugar(db.Model):
     longitud = db.Column(db.String(50))
     referencias = db.Column(db.Text)
 
-    realizo_inspeccion = db.Column(db.Boolean, default=False)
-    encontro_objeto = db.Column(db.Boolean, default=False)
-    preservo_lugar = db.Column(db.Boolean, default=False)
-    realizo_priorizacion = db.Column(db.Boolean, default=False)
+    realizo_inspeccion = db.Column(db.Boolean)  # None = sin responder
+    encontro_objeto = db.Column(db.Boolean)  # None = sin responder
+    preservo_lugar = db.Column(db.Boolean)  # None = sin responder
+    realizo_priorizacion = db.Column(db.Boolean)  # None = sin responder
     tipo_riesgo = db.Column(db.String(20))   # sociales / naturales
     especifique_riesgo = db.Column(db.Text)
     croquis_imagen_url = db.Column(db.String(300))
@@ -411,7 +411,7 @@ class InspeccionVehiculo(db.Model):
     autorizacion_baja = db.Column(db.String(200))
     fecha_inspeccion = db.Column(db.Date)
     hora_inspeccion = db.Column(db.String(10))
-    encontro_objetos = db.Column(db.Boolean, default=False)
+    encontro_objetos = db.Column(db.Boolean)  # None = sin responder
     delito = db.Column(db.String(200))
     disposicion = db.Column(db.String(150))
 

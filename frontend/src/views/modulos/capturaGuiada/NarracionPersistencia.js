@@ -1,5 +1,5 @@
-import api from "../../../store/api";
-import { guardarCaptura, leerCaptura } from "../../../store/capturas";
+import api from "../../../store/api.js";
+import { guardarCaptura, leerCaptura } from "../../../store/capturas.js";
 
 export function crearFormularioNarracion() {
   return {

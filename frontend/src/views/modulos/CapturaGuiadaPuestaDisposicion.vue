@@ -1,9 +1,12 @@
 <template>
   <CapturaGuiadaMotor
     :preguntas="preguntas"
+    :iph-id="iphId"
     :datos="datos"
     :contexto="contexto"
-    :inicio-pregunta-id="iniciarEnAnexos ? 'anexo_a' : ''"
+    :inicio-pregunta-id="inicioPreguntaId"
+    :respuestas-iniciales="borradorChat?.respuestas || {}"
+    :bienvenida="bienvenidaInicial"
     titulo="Puesta a disposición, primer respondiente y conocimiento del hecho"
     :resumen-items="resumenItems"
     :resumen-aviso="resumenAviso"
@@ -13,8 +16,10 @@
     :guardado="guardado"
     :guardando="guardando"
     :error-guardado="errorGuardado || errorGuardadoExterno"
+    :guardar-seccion="guardarSeccion"
     @actualizar="actualizarCampo"
     @guardar="guardar"
+    @checkpoint="emit('checkpoint', $event)"
     @accion-secundaria="manejarAccionSecundaria"
     @revisar-formulario="revisarFormularioCompleto"
     @receptor="manejarAvisoResumen"
@@ -26,6 +31,7 @@
 <script setup>
 import { computed, ref } from "vue";
 import CapturaGuiadaMotor from "../../components/CapturaGuiadaMotor.vue";
+import { avanceSecciones, inicioSeccionGuiada } from "./capturaGuiada/EstadoSecciones";
 import { useAuthStore } from "../../store/auth";
 import preguntasSeccion, {
   fechaHoyLocal,
@@ -58,6 +64,8 @@ const props = defineProps({
   respuestasAnexos: { type: Object, required: true },
   confirmarCambioAnexo: { type: Function, required: true },
   errorGuardadoExterno: { type: String, default: "" },
+  estadoSeccionesGuiadas: { type: Object, default: () => ({}) },
+  borradorChat: { type: Object, default: null },
 });
 
 const emit = defineEmits([
@@ -72,6 +80,9 @@ const emit = defineEmits([
   "revisar-seccion2",
   "receptor",
   "abrir-modulo",
+  "checkpoint",
+  "seccion-guiada-guardada",
+  "seccion-guiada-modificada",
 ]);
 
 const auth = useAuthStore();
@@ -147,20 +158,50 @@ const preguntas = computed(() => [
     id: "transicion_seccion2",
     pregunta: "Terminamos la Sección 1. Sigue la Sección 2: Primer respondiente.",
     tipo: "continuar",
+    guardarSeccionAlContinuar: 1,
   },
   ...preguntasPolicias.slice(0, -1).map((pregunta) => prefijarPregunta(pregunta)),
   ...preguntasConocimiento.slice(0, -1).map((pregunta) =>
-    prefijarPregunta(pregunta, "conocimiento")),
+    prefijarPregunta(pregunta, "conocimiento")).map((pregunta) =>
+      pregunta.id === "transicion_seccion3"
+        ? { ...pregunta, guardarSeccionAlContinuar: 2 }
+        : pregunta),
   ...preguntasInspeccion.slice(0, -1).map((pregunta) =>
-    prefijarPregunta(pregunta, "inspeccion")),
+    prefijarPregunta(pregunta, "inspeccion")).map((pregunta) =>
+      pregunta.id === "transicion_seccion4"
+        ? { ...pregunta, guardarSeccionAlContinuar: 3 }
+        : pregunta),
   ...crearPreguntasNarracion(props.formNarracion.bienes.length)
     .slice(0, -1)
-    .map((pregunta) => prefijarPregunta(pregunta, "narracion")),
+    .map((pregunta) => prefijarPregunta(pregunta, "narracion"))
+    .map((pregunta) => pregunta.id === "transicion_seccion5"
+      ? { ...pregunta, guardarSeccionAlContinuar: 4 }
+      : pregunta),
   {
     ...preguntasPolicias[preguntasPolicias.length - 1],
     pregunta: "Revisa las respuestas capturadas de las Secciones 1 a 5.",
   },
 ]);
+
+const inicioPreguntaId = computed(() => {
+  return inicioSeccionGuiada(props.estadoSeccionesGuiadas, {
+    1: props.iniciarEnAnexos ? "anexo_a" : "saludo",
+    2: preguntasPolicias[0].id,
+    3: "como_se_entero",
+    4: "ubicacion",
+    5: "narrativa",
+    completa: "resumen",
+  }, props.borradorChat?.preguntaId);
+});
+const bienvenidaInicial = (() => {
+  const avance = avanceSecciones(props.estadoSeccionesGuiadas);
+  if (props.borradorChat) {
+    return `Bienvenido de nuevo. Te quedaste en la Sección ${avance.primeraPendiente || 5}.`;
+  }
+  if (avance.completas === 0) return "";
+  if (avance.primeraPendiente == null) return "Las cinco secciones del IPH están guardadas correctamente.";
+  return `Bienvenido de nuevo. Te quedaste en la Sección ${avance.primeraPendiente}.`;
+})();
 
 const datos = computed(() => ({
   ...form,
@@ -337,7 +378,6 @@ const resumenItems = computed(() => {
       ["Condiciones del suelo", "condiciones_suelo"],
       ["Clima", "clima"],
       ["Iluminación", "iluminacion"],
-      ["URL del croquis", "croquis_imagen_url"],
     ].map(([etiqueta, campo]) => ({
       etiqueta: `Sección 4 · ${etiqueta}`,
       valor: props.formInspeccion[campo] || "Sin capturar",
@@ -470,33 +510,53 @@ function establecerRuta(ruta, valor) {
   actual[partes[partes.length - 1]] = valor;
 }
 
+function notificarCambioSeccion(numero, ruta, valor) {
+  const anterior = ruta.split(".").reduce((actual, parte) => actual?.[parte], datos.value);
+  if (JSON.stringify(anterior) !== JSON.stringify(valor)) emit("seccion-guiada-modificada", numero);
+}
+
 function actualizarCampo({ ruta, valor }) {
   errorGuardado.value = "";
   const campoPolicia = ruta.match(/^policias\.(.+)$/);
   if (campoPolicia) {
+    notificarCambioSeccion(2, ruta, valor);
     emit("actualizar-policia", { ruta: campoPolicia[1], valor });
     return;
   }
   const campoConocimiento = ruta.match(/^conocimiento\.(.+)$/);
   if (campoConocimiento) {
+    notificarCambioSeccion(3, ruta, valor);
     emit("actualizar-conocimiento", { ruta: campoConocimiento[1], valor });
     return;
   }
   const campoInspeccion = ruta.match(/^inspeccion\.(.+)$/);
   if (campoInspeccion) {
+    notificarCambioSeccion(4, ruta, valor);
     emit("actualizar-inspeccion", { ruta: campoInspeccion[1], valor });
     return;
   }
   const campoNarracion = ruta.match(/^narracion\.(.+)$/);
   if (campoNarracion) {
+    const texto = typeof valor === "string" ? valor : "";
+    console.info("[IPH][S5][diagnóstico]", {
+      momento: "componente_recibe_actualizacion",
+      evento: "actualizar",
+      propiedad: ruta,
+      vacia: texto.trim().length === 0,
+      longitud: texto.length,
+      hora: new Date().toISOString(),
+    });
+    notificarCambioSeccion(5, ruta, valor);
     emit("actualizar-narracion", { ruta: campoNarracion[1], valor });
     return;
   }
   const coincideAnexo = ruta.match(/^anexos\.([A-G])\.entregado$/);
   if (coincideAnexo) {
+    notificarCambioSeccion(1, ruta, valor);
     emit("actualizar-anexo", { clave: coincideAnexo[1], respuesta: valor });
     return;
   }
+  notificarCambioSeccion(1, ruta, valor);
   establecerRuta(ruta, valor);
 }
 
@@ -513,6 +573,20 @@ function validarObligatorios() {
   if (!form.responsable.cargo) return "Captura el cargo o grado.";
   if (!["SI", "NO"].includes(form.responsable.firma)) return "Indica si se firmará la puesta.";
   return "";
+}
+
+async function guardarSeccion(numero) {
+  const validacionSeccion1 = numero === 1 ? validarObligatorios() : "";
+  if (validacionSeccion1) return { ok: false, mensaje: validacionSeccion1 };
+  if (numero === 1 && anexos.some(({ clave }) => ![true, false].includes(props.respuestasAnexos[clave]))) {
+    return {
+      ok: false,
+      mensaje: "Responde los siete anexos antes de guardar la Sección 1.",
+    };
+  }
+  const resultado = await props.guardarCompleto({ seccion: numero, validacionSeccion1 });
+  if (resultado?.ok) emit("seccion-guiada-guardada", numero);
+  return resultado;
 }
 
 async function guardar() {

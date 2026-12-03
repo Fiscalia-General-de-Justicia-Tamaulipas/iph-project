@@ -32,7 +32,8 @@ from app.models.iph import (
     IPHEstadoWeb,
     IPHAdjunto,
 )
-from app.services.pdf_generator import generar_pdf_iph
+from app.services.pdf_datos import normalizar
+from app.services.pdf_generator import generar_pdf_con_reporte
 
 iph_bp = Blueprint("iph", __name__)
 
@@ -535,7 +536,10 @@ def asignar_campos(instancia, data, modelo):
         elif isinstance(tipo, Boolean) and not isinstance(valor, bool):
             if valor in (1, "1", "true", "TRUE", "si", "SI", "yes", "YES"):
                 valor = True
-            elif valor in (0, "0", "false", "FALSE", "no", "NO", None, ""):
+            elif valor in (None, ""):
+                # Sin responder no es "No", salvo en banderas internas con valor por defecto.
+                valor = False if columnas[campo].default is not None else None
+            elif valor in (0, "0", "false", "FALSE", "no", "NO"):
                 valor = False
             else:
                 raise ValueError(f"Valor booleano inválido para {campo}.")
@@ -1206,6 +1210,34 @@ def _capturas_pdf(iph_id):
     return capturas
 
 
+def _relacionales_pdf(iph_id):
+    """Lee de sus tablas las secciones que no se guardan como captura JSON."""
+    resultado = {}
+    unicos = ("conocimiento_hecho", "acta_noticia", "inspeccion_lugar", "narracion_primer_respondiente")
+    multiples = {"policias": MODULOS_UNO_A_MUCHOS["policias"],
+                 "inspeccion_vehiculo": MODULOS_UNO_A_MUCHOS["inspeccion_vehiculo"]}
+    for nombre, modelo in {**{n: MODULOS_UNO_A_UNO[n] for n in unicos}, **multiples}.items():
+        if not _tabla_web_disponible(modelo):
+            continue
+        consulta = modelo.query.filter_by(iph_id=iph_id).order_by(modelo.id)
+        if nombre in multiples:
+            resultado[nombre] = [modelo_a_dict(fila) for fila in consulta.all()]
+        else:
+            fila = consulta.first()
+            resultado[nombre] = modelo_a_dict(fila) if fila else {}
+    return resultado
+
+
+def _croquis_pdf(iph_id):
+    """Imagen adjunta del croquis. El servidor nunca descarga URLs externas."""
+    if not _tabla_web_disponible(IPHAdjunto):
+        return None
+    adjunto = (IPHAdjunto.query.filter_by(iph_id=iph_id, anexo="CROQUIS")
+               .filter(IPHAdjunto.mime_type.in_(("image/jpeg", "image/png", "image/bmp")))
+               .order_by(IPHAdjunto.creado_en.desc()).first())
+    return bytes(adjunto.contenido) if adjunto else None
+
+
 def _registro_legacy_para_pdf(iph_id):
     fila = _fetch_one(
         "SELECT TOP 1 * FROM IPH WHERE ID_IPH = ?",
@@ -1222,11 +1254,10 @@ def _registro_legacy_para_pdf(iph_id):
         no_expediente=_pick_value(fila, "NO_EXPEDIENTE", "NUC"),
         fecha_puesta_disposicion=_pick_value(
             fila,
+            # La fecha de registro no es la de la puesta a disposición: no se usa en su lugar.
             "FECHA_PUESTA_DISPOSICION",
-            "FECHA_IPH",
-            "FECHA_REGISTRO",
         ),
-        hora_puesta_disposicion=_pick_value(fila, "HORA_PUESTA_DISPOSICION", "HORA_IPH"),
+        hora_puesta_disposicion=_pick_value(fila, "HORA_PUESTA_DISPOSICION"),
         institucion=_pick_value(fila, "INSTITUCION", "INSTITUCION_IPH"),
         adscripcion=_pick_value(fila, "ADSCRIPCION", "UNIDAD", "UNDD_DSCRPCION"),
         cargo=_pick_value(fila, "CARGO", "GRADO", "CARGO_IPH", "PUESTO"),
@@ -1249,13 +1280,52 @@ def _registro_legacy_para_pdf(iph_id):
     return registro
 
 
+# Campos que la pantalla manda en vivo, por etiqueta exacta. Solo etiquetas sin ambigüedad.
+ETIQUETAS_VIVAS = {
+    "puesta_disposicion": {
+        "fecha_puesta_a_disposicion": "fecha", "hora_puesta_a_disposicion": "hora",
+        "fecha": "fecha", "hora_24_horas": "hora", "no_expediente": "no_expediente",
+    },
+    "conocimiento_hecho": {
+        "como_se_entero_del_hecho": "como_se_entero", "911_no": "numero_911",
+        "fecha_de_conocimiento": "fecha_conocimiento", "hora_de_conocimiento": "hora_conocimiento",
+        "fecha_de_arribo": "fecha_arribo", "hora_de_arribo": "hora_arribo",
+    },
+    "inspeccion_lugar": {
+        "latitud": "latitud", "longitud": "longitud", "calle_tramo_carretero": "calle",
+        "no_exterior": "no_exterior", "municipio_demarcacion_territorial": "municipio",
+        "localidad": "localidad", "colonia_localidad": "colonia", "entre_calle": "entre_calle",
+        "y_calle": "y_calle", "brecha": "brecha", "kilometro": "kilometro", "manzana": "manzana", "lote": "lote",
+        "referencias": "referencias", "especifique_el_riesgo": "especifique_riesgo",
+        "realizo_la_inspeccion_del_lugar": "realizo_inspeccion",
+        "preservo_el_lugar_de_la_intervencion": "preservo_lugar",
+        "al_realizar_la_inspeccion_encontro_algun_objeto_relacionado_con_los_hechos": "encontro_objeto",
+        "llevo_a_cabo_la_priorizacion_en_el_lugar_de_la_intervencion": "realizo_priorizacion",
+    },
+    "narracion_primer_respondiente": {"narrativa_de_los_hechos": "narrativa"},
+}
+
+
+def _aplicar_campos_actuales(relacionales, capturas, campos_por_modulo):
+    """Superpone lo que se está capturando en pantalla sobre lo ya guardado."""
+    for modulo, etiquetas in ETIQUETAS_VIVAS.items():
+        campos = (campos_por_modulo or {}).get(modulo, [])
+        nombres = [normalizar(campo["label"]) for campo in campos]
+        for nombre, campo in zip(nombres, campos):
+            clave = etiquetas.get(nombre)
+            if clave and campo["value"] != "" and nombres.count(nombre) == 1:
+                destino = capturas if modulo == "puesta_disposicion" else relacionales
+                destino[modulo] = {**(destino.get(modulo) or {}), clave: campo["value"]}
+    return relacionales, capturas
+
+
 def _crear_respuesta_pdf(registro, campos_por_modulo=None, as_attachment=True):
     try:
-        documento = generar_pdf_iph(
-            registro,
-            capturas=_capturas_pdf(registro.id),
-            campos_por_modulo=campos_por_modulo,
-        )
+        relacionales = _relacionales_pdf(registro.id)
+        relacionales, capturas = _aplicar_campos_actuales(
+            relacionales, _capturas_pdf(registro.id), campos_por_modulo)
+        documento, _ = generar_pdf_con_reporte(
+            registro, capturas, relacionales, _croquis_pdf(registro.id))
     except Exception:
         current_app.logger.exception("No se pudo generar el PDF del IPH %s", registro.id)
         return jsonify({"msg": "No se pudo generar el PDF del IPH."}), 500
@@ -1274,6 +1344,22 @@ def _estado_terminado(iph_id):
     if estado is None or estado.estado != "TERMINADA":
         return False, jsonify({"msg": "El PDF final solo está disponible después de confirmar que el IPH está terminado."}), 409
     return True, None, None
+
+
+@iph_bp.get("/<int:iph_id>/reporte-pdf")
+@jwt_required()
+def reporte_pdf(iph_id):
+    """Nombres (nunca valores) de los datos sin lugar en el PDF, recortados o comprimidos."""
+    try:
+        registro = _registro_legacy_para_pdf(iph_id)
+        _, reporte = generar_pdf_con_reporte(
+            registro, _capturas_pdf(iph_id), _relacionales_pdf(iph_id), _croquis_pdf(iph_id))
+    except HTTPException:
+        raise
+    except Exception:
+        current_app.logger.exception("No se pudo generar el reporte del PDF del IPH %s", iph_id)
+        return jsonify({"msg": "No se pudo generar el reporte del PDF."}), 500
+    return jsonify(reporte), 200
 
 
 @iph_bp.post("/<int:iph_id>/previsualizar-pdf")

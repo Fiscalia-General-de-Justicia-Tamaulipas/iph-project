@@ -32,8 +32,11 @@ const preguntas = [
     },
     tipo: "si_no",
     destinoNo: "ubicacion",
-    mostrarSi: (datos, respuestas) =>
-      !["CONSERVAR", "OMITIR"].includes(respuestas.ubicacion),
+    mostrarSi: (datos, respuestas) => {
+      const { latitud, longitud } = datos.inspeccion || {};
+      return Boolean(latitud && longitud)
+        && !["CONSERVAR", "OMITIR"].includes(respuestas.ubicacion);
+    },
   },
   {
     id: "calle",
@@ -200,11 +203,9 @@ const preguntas = [
     opciones: opcionesIluminacion,
   },
   {
-    id: "croquis_imagen_url",
-    pregunta: "¿Cuál es la URL del croquis? (opcional)",
-    tipo: "url",
-    campoFormulario: "croquis_imagen_url",
-    maxlength: 300,
+    id: "croquis_imagen",
+    pregunta: "Adjunta la imagen del croquis del lugar. (opcional)",
+    tipo: "croquis",
   },
   {
     id: "realizo_inspeccion",

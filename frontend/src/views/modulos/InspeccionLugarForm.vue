@@ -181,14 +181,7 @@
           <div class="croquis-panel">
             <h3 class="inspeccion-lugar-minor-heading">Croquis del lugar*</h3>
             <div class="inspeccion-lugar-field">
-              <label for="lugar-croquis">URL de la imagen del croquis</label>
-              <input
-                id="lugar-croquis"
-                v-model="form.croquis_imagen_url"
-                type="url"
-                maxlength="300"
-                placeholder="https://"
-              />
+              <CroquisAdjunto :iph-id="iphId" @cambio="emit('guardado')" />
             </div>
           </div>
         </div>
@@ -294,6 +287,7 @@
 
 <script setup>
 import { computed, onMounted, ref } from "vue";
+import CroquisAdjunto from "../../components/CroquisAdjunto.vue";
 import InspeccionLugarMapa from "../../components/InspeccionLugarMapa.vue";
 import {
   opcionesClima,

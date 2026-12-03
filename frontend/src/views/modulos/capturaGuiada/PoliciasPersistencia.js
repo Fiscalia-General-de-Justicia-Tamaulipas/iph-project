@@ -1,10 +1,10 @@
-import api from "../../../store/api";
-import { guardarCaptura, leerCaptura } from "../../../store/capturas";
+import api from "../../../store/api.js";
+import { guardarCaptura, leerCaptura } from "../../../store/capturas.js";
 import {
   entidades,
   instituciones,
   municipiosTamaulipas,
-} from "./PoliciasCatalogos";
+} from "./PoliciasCatalogos.js";
 
 const CAMPOS_CAPTURA = [
   "nombres",
@@ -135,6 +135,25 @@ function coincideConCaptura(registro, captura) {
   );
 }
 
+function coincideRegistroRelacional(registro, formulario, captura) {
+  if (!registro) return false;
+  const camposTexto = [
+    [registro.nombres || registro.nombre, formulario.nombres],
+    [registro.primer_apellido || registro.paterno, formulario.primer_apellido],
+    [registro.segundo_apellido || registro.materno, formulario.segundo_apellido],
+    [registro.grado_cargo, formulario.grado_cargo],
+    [registro.institucion, formulario.institucion],
+    [registro.institucion_otra, formulario.institucion === "otra" ? formulario.institucion_otra : ""],
+    [registro.unidad_arribo, captura.unidad_arribo],
+  ];
+  const textoCoincide = camposTexto.every(([actual, esperado]) => normalizar(actual) === normalizar(esperado));
+  const primerRespondiente = registro.es_primer_respondiente === true
+    || registro.es_primer_respondiente === 1
+    || registro.es_primer_respondiente === "1"
+    || String(registro.es_primer_respondiente).toLowerCase() === "true";
+  return textoCoincide && primerRespondiente;
+}
+
 export async function cargarPolicias(iphId) {
   let captura = null;
   let errorCaptura = "";
@@ -236,6 +255,7 @@ export async function guardarPolicias(iphId, formulario, opciones = {}) {
     registroId = formulario.registro_relacional_id,
     listaCargada = true,
     crearNuevo = false,
+    capturaGuiada = false,
   } = opciones;
   const captura = datosParaCapturaPolicias(formulario);
   const principales = registros.filter(esPrimerRespondiente);
@@ -271,8 +291,30 @@ export async function guardarPolicias(iphId, formulario, opciones = {}) {
       registroGuardado = response.data;
       id = response.data?.id == null ? id : String(response.data.id);
     } catch (error) {
-      errorRelacional = error.response?.data?.msg
-        || `No se pudo guardar el registro relacional: ${error.message}`;
+      // Si el POST llegó a SQL Server pero se perdió la respuesta, releer antes
+      // de reintentar para actualizar el registro creado y evitar duplicarlo.
+      if (capturaGuiada && !id && !crearNuevo) {
+        try {
+          const { data: actuales } = await api.get(`/iph/${iphId}/policias/lista`);
+          const coincidencias = (Array.isArray(actuales) ? actuales : [])
+            .filter(esPrimerRespondiente)
+            .filter((item) => coincideConCaptura(item, captura));
+          if (coincidencias.length === 1) {
+            id = String(coincidencias[0].id);
+            const actualizado = await api.put(`/iph/${iphId}/policias/lista/${encodeURIComponent(id)}`, payload);
+            registroGuardado = actualizado.data;
+          } else {
+            throw error;
+          }
+        } catch (errorLectura) {
+          errorRelacional = errorLectura.response?.data?.msg
+            || error.response?.data?.msg
+            || `No se pudo confirmar el registro relacional; puedes reintentar sin cambiar las respuestas. ${error.message}`;
+        }
+      } else {
+        errorRelacional = error.response?.data?.msg
+          || `No se pudo guardar el registro relacional: ${error.message}`;
+      }
     }
   }
 
@@ -283,6 +325,28 @@ export async function guardarPolicias(iphId, formulario, opciones = {}) {
   } catch (error) {
     errorCaptura = error.response?.data?.msg
       || `No se pudo guardar la captura completa de la Sección 2: ${error.message}`;
+  }
+
+  if (capturaGuiada && !errorRelacional && capturaGuardada) {
+    try {
+      const [listaLeida, capturaLeida] = await Promise.all([
+        api.get(`/iph/${iphId}/policias/lista`),
+        leerCaptura(iphId, "policias"),
+      ]);
+      const registroLeido = (Array.isArray(listaLeida.data) ? listaLeida.data : [])
+        .find((item) => String(item.id) === String(id));
+      const coincideCaptura = CAMPOS_CAPTURA.every((campo) =>
+        normalizar(capturaLeida?.[campo]) === normalizar(captura[campo]),
+      );
+      if (!coincideRegistroRelacional(registroLeido, formulario, captura) || !coincideCaptura) {
+        errorRelacional = "El servidor respondió al guardado, pero no confirmó el primer respondiente y la captura al volver a consultarlos.";
+      } else {
+        registroGuardado = registroLeido;
+      }
+    } catch (error) {
+      errorRelacional = error.response?.data?.msg
+        || `No se pudo confirmar la Sección 2 al volver a consultar: ${error.message}`;
+    }
   }
 
   const guardadoCompleto = !errorRelacional && capturaGuardada;

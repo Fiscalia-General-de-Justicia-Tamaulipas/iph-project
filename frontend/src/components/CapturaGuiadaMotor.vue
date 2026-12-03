@@ -1,9 +1,12 @@
 <template>
-  <section class="captura-guia" :aria-label="titulo">
+  <section ref="raiz" class="captura-guia" :aria-label="titulo" :aria-busy="respuestaProcesando || guardando">
     <header class="captura-guia-header">
       <div>
         <span>Captura guiada</span>
         <strong>{{ titulo }}</strong>
+        <p class="captura-guia-guardado" :class="`es-${estadoGuardado.tipo}`" role="status">
+          <i aria-hidden="true"></i>{{ estadoGuardado.texto }}
+        </p>
       </div>
       <div
         class="captura-guia-progreso"
@@ -11,6 +14,8 @@
         :aria-valuenow="valorProgreso"
         aria-valuemin="1"
         :aria-valuemax="maximoProgreso"
+        :aria-valuetext="textoProgreso"
+        aria-label="Avance de la captura"
       >
         <span>{{ textoProgreso }}</span>
         <div aria-hidden="true">
@@ -19,8 +24,11 @@
       </div>
     </header>
 
-    <div class="captura-guia-chat" ref="chat" aria-live="polite">
+    <div class="captura-guia-chat" ref="chat" tabindex="-1">
       <TransitionGroup name="captura-burbuja" tag="div" class="captura-guia-mensajes">
+        <article v-if="bienvenida" key="bienvenida-guiada" class="captura-guia-actual">
+          <p class="captura-guia-burbuja sistema">{{ bienvenida }}</p>
+        </article>
         <article
           v-for="mensaje in mensajes"
           :key="mensaje.id"
@@ -31,7 +39,12 @@
         </article>
 
         <article v-if="preguntaActual" :key="`actual-${preguntaActual.id}-${modoManual ? 'manual' : 'pregunta'}`" class="captura-guia-actual">
-          <p class="captura-guia-burbuja sistema">{{ textoActual }}</p>
+          <p id="captura-guia-pregunta" class="captura-guia-burbuja sistema es-actual" aria-live="polite">{{ textoActual }}</p>
+          <p
+            v-if="mensajeProceso && preguntaActual.id === preguntaMensajeProcesoId"
+            class="captura-guia-estado"
+            role="status"
+          >{{ mensajeProceso }}</p>
           <p v-if="respuestaPrecargadaActual" class="captura-guia-burbuja usuario">
             Respuesta actual: {{ respuestaPrecargadaActual }}
           </p>
@@ -82,7 +95,19 @@
         </template>
 
         <template v-else-if="preguntaActual.tipo === 'continuar'">
-          <button type="button" class="captura-guia-principal" @click="responder('Continuar')">
+          <button
+            type="button"
+            class="captura-guia-principal"
+            :disabled="respuestaProcesando"
+            @click="responder('Continuar')"
+          >
+            {{ respuestaProcesando ? `Guardando la Sección ${preguntaActual.guardarSeccionAlContinuar}…` : errorValidacion && preguntaActual.guardarSeccionAlContinuar ? 'Reintentar guardado' : 'Continuar' }}
+          </button>
+        </template>
+
+        <template v-else-if="preguntaActual.tipo === 'croquis'">
+          <CroquisAdjunto :iph-id="iphId" campo-id="captura-croquis" @ocupado="respuestaProcesando = $event" />
+          <button type="button" class="captura-guia-principal" :disabled="respuestaProcesando" @click="responder('Continuar')">
             Continuar
           </button>
         </template>
@@ -191,6 +216,9 @@
             <select
               :id="`captura-${preguntaActual.id}`"
               v-model="valorCaptura"
+              @keydown.enter="enviarConEnter"
+              :aria-invalid="Boolean(errorValidacion)"
+              aria-describedby="captura-guia-error captura-guia-pregunta"
               :required="Boolean(preguntaActual.obligatorio)"
             >
               <option value="">-- SELECCIONE --</option>
@@ -218,6 +246,8 @@
               :id="`captura-${preguntaActual.id}`"
               v-model="valorCaptura"
               rows="6"
+              :aria-invalid="Boolean(errorValidacion)"
+              aria-describedby="captura-guia-error captura-guia-pregunta"
               :required="Boolean(preguntaActual.obligatorio)"
               :maxlength="longitudMaxima"
             />
@@ -237,6 +267,10 @@
               :id="`captura-${preguntaActual.id}`"
               v-model="valorCaptura"
               :type="tipoEntrada"
+              enterkeyhint="next"
+              @keydown.enter="enviarConEnter"
+              :aria-invalid="Boolean(errorValidacion)"
+              aria-describedby="captura-guia-error captura-guia-pregunta"
               :required="Boolean(preguntaActual.obligatorio)"
               :maxlength="longitudMaxima"
               :min="preguntaActual.min"
@@ -268,7 +302,7 @@
         >
           Reintentar verificación
         </button>
-        <p v-if="errorValidacion" class="captura-guia-error" role="alert">{{ errorValidacion }}</p>
+        <p v-if="errorValidacion" id="captura-guia-error" class="captura-guia-error" role="alert">{{ errorValidacion }}</p>
       </div>
     </div>
 
@@ -276,25 +310,32 @@
       <button
         type="button"
         class="captura-guia-atras"
-        :disabled="guardando || (indiceActual === 0 && !modoManual)"
+        :disabled="guardando || respuestaProcesando || (indiceActual === 0 && !modoManual)"
         @click="atras"
       >
-        Atrás
+        <span aria-hidden="true">←</span> Atrás
       </button>
     </footer>
   </section>
 </template>
 
 <script setup>
-import { computed, nextTick, onMounted, ref, watch } from "vue";
+import { computed, inject, nextTick, onMounted, ref, watch } from "vue";
+import CroquisAdjunto from "./CroquisAdjunto.vue";
 import InspeccionLugarMapa from "./InspeccionLugarMapa.vue";
+import { guardarYAvanzar } from "../views/modulos/capturaGuiada/EstadoSecciones";
 import {
   camposDireccionMapa,
   verificarCoordenadasTamaulipas,
 } from "../views/modulos/capturaGuiada/InspeccionLugarMapa";
+import {
+  filtrarPreguntasActivas,
+  obtenerIdSiguienteTrasTransicion,
+} from "../views/modulos/capturaGuiada/NavegacionCapturaGuiada.js";
 
 const props = defineProps({
   preguntas: { type: Array, required: true },
+  iphId: { type: [String, Number], default: "" },
   datos: { type: Object, required: true },
   contexto: { type: Object, default: () => ({}) },
   inicioPreguntaId: { type: String, default: "" },
@@ -310,6 +351,9 @@ const props = defineProps({
   resumenAvisoAcciones: { type: Array, default: () => [] },
   mensajeGuardado: { type: String, default: "" },
   guardado: { type: Boolean, default: false },
+  guardarSeccion: { type: Function, default: null },
+  bienvenida: { type: String, default: "" },
+  respuestasIniciales: { type: Object, default: () => ({}) },
 });
 
 const emit = defineEmits([
@@ -320,8 +364,11 @@ const emit = defineEmits([
   "accion-secundaria",
   "accion-resumen",
   "estado-ubicacion",
+  "checkpoint",
 ]);
 
+// El contenedor de la vista del IPH puede escuchar el avance para mostrar el PDF en vivo.
+const pdfEnVivo = inject("pdfEnVivo", null);
 const indiceActual = ref(0);
 const modoManual = ref(false);
 const valorCaptura = ref("");
@@ -330,6 +377,7 @@ const respuestas = ref({});
 const respuestasPrecargadas = ref(new Set());
 const mensajes = ref([]);
 const chat = ref(null);
+const raiz = ref(null);
 const respuestaProcesando = ref(false);
 const filtroCatalogo = ref("");
 const mapaAbierto = ref(false);
@@ -337,6 +385,8 @@ const capturaManualUbicacion = ref(false);
 const latitudManual = ref("");
 const longitudManual = ref("");
 const estadoVerificacionUbicacion = ref("");
+const mensajeProceso = ref("");
+const preguntaMensajeProcesoId = ref("");
 
 const ubicacionRegistrada = computed(() =>
   Boolean(obtenerValor("inspeccion.latitud") && obtenerValor("inspeccion.longitud")),
@@ -347,10 +397,11 @@ const textoUbicacionActual = computed(() => {
   return direccion || `${inspeccion.latitud}, ${inspeccion.longitud}`;
 });
 
-const preguntasActivas = computed(() => props.preguntas.filter((pregunta) =>
-  pregunta.id === "resumen" ||
-  !pregunta.mostrarSi ||
-  pregunta.mostrarSi(props.datos, respuestas.value, props.contexto),
+const preguntasActivas = computed(() => filtrarPreguntasActivas(
+  props.preguntas,
+  props.datos,
+  respuestas.value,
+  props.contexto,
 ));
 
 const preguntaActual = computed(() => preguntasActivas.value[indiceActual.value] || null);
@@ -359,12 +410,52 @@ const progresoAnexo = computed(() => preguntaActual.value?.progreso || null);
 const valorProgreso = computed(() => progresoAnexo.value?.actual ?? progresoActual.value);
 const maximoProgreso = computed(() => progresoAnexo.value?.total ?? preguntasActivas.value.length);
 const textoProgreso = computed(() =>
-  progresoAnexo.value?.etiqueta || `Pregunta ${progresoActual.value} de ${preguntasActivas.value.length}`,
+  progresoAnexo.value?.etiqueta || `Paso ${progresoActual.value} de ${preguntasActivas.value.length}`,
 );
+// La sección aumenta después de cada pregunta que guarda una sección; 4.2 empieza en el croquis.
+const seccionPdf = computed(() => {
+  const indice = props.preguntas.findIndex((pregunta) => pregunta.id === preguntaActual.value?.id);
+  if (indice < 0) return "";
+  const seccion = 1 + props.preguntas.slice(0, indice)
+    .filter((pregunta) => pregunta.guardarSeccionAlContinuar).length;
+  const indiceCroquis = props.preguntas.findIndex((pregunta) => pregunta.id === "croquis_imagen");
+  return seccion === 4 && indiceCroquis >= 0 && indice >= indiceCroquis ? "4.2" : String(seccion);
+});
+watch(seccionPdf, (seccion) => {
+  if (seccion) pdfEnVivo?.alCambiarSeccion(seccion);
+}, { immediate: true });
 const porcentajeProgreso = computed(() => {
   const total = maximoProgreso.value || 1;
   return Math.round((valorProgreso.value / total) * 100);
 });
+
+// Solo informa lo que realmente ocurrió; el avance en pantalla no equivale a guardado.
+const estadoGuardado = computed(() => {
+  if (props.guardando || (respuestaProcesando.value && preguntaActual.value?.guardarSeccionAlContinuar)) {
+    return { tipo: "guardando", texto: "Guardando…" };
+  }
+  if (props.errorGuardado || (errorValidacion.value && preguntaActual.value?.guardarSeccionAlContinuar)) {
+    return { tipo: "error", texto: "No se guardó. Reintenta." };
+  }
+  if (props.guardado) return { tipo: "guardado", texto: "Guardado" };
+  if (mensajeProceso.value) return { tipo: "guardado", texto: mensajeProceso.value };
+  return { tipo: "pendiente", texto: "Se guarda al terminar cada sección" };
+});
+
+function enviarConEnter(evento) {
+  if (evento.isComposing || evento.repeat) return;
+  evento.preventDefault();
+  capturarTexto();
+}
+
+async function enfocarRespuesta() {
+  await nextTick();
+  const control = raiz.value?.querySelector(
+    ".captura-guia-respuestas input:not([type=file]), .captura-guia-respuestas textarea, .captura-guia-respuestas select",
+  ) || chat.value;
+  // Nunca se enfoca un botón de respuesta: un Enter de más contestaría sin querer.
+  control?.focus({ preventScroll: true });
+}
 
 function textoPregunta(pregunta) {
   if (!pregunta) return "";
@@ -443,7 +534,7 @@ const etiquetaCampo = computed(() => {
   const etiquetas = {
     fecha: "Fecha",
     hora: "Hora",
-    numero: "Coordenada",
+    numero: "Número",
     texto_largo: "Respuesta",
     texto: "Respuesta",
   };
@@ -456,6 +547,19 @@ function obtenerValor(ruta) {
 
 function establecerValor(ruta, valor) {
   emit("actualizar", { ruta, valor });
+}
+
+function diagnosticarNarrativaChat(momento, ruta, valor) {
+  if (ruta !== "narracion.narrativa") return;
+  const texto = typeof valor === "string" ? valor : "";
+  console.info("[IPH][S5][diagnóstico]", {
+    momento,
+    evento: "actualizar",
+    propiedad: ruta,
+    vacia: texto.trim().length === 0,
+    longitud: texto.length,
+    hora: new Date().toISOString(),
+  });
 }
 
 function normalizarTexto(valor) {
@@ -640,6 +744,7 @@ function irAPregunta(id) {
   modoManual.value = false;
   valorCaptura.value = "";
   indiceActual.value = avanzarSobreRespuestasIniciales(indice);
+  emitirCheckpoint();
   desplazarAlFinal();
 }
 
@@ -674,15 +779,54 @@ function avanzarSobreRespuestasIniciales(indice) {
 }
 
 function avanzar() {
+  const preguntaAnterior = preguntaActual.value;
   modoManual.value = false;
   errorValidacion.value = "";
   valorCaptura.value = "";
   indiceActual.value = avanzarSobreRespuestasIniciales(indiceActual.value + 1);
+  if (preguntasActivas.value[indiceActual.value]?.id === "resumen"
+    && (preguntaAnterior?.campoFormulario?.startsWith("narracion.")
+      || preguntaAnterior?.id?.startsWith("narrador_")
+      || preguntaAnterior?.id?.startsWith("delito_")
+      || preguntaAnterior?.id === "agregar_otro_delito")) {
+    diagnosticarNarrativaChat(
+      "salida_seccion_5_al_resumen",
+      "narracion.narrativa",
+      props.datos?.narracion?.narrativa,
+    );
+  }
+  emitirCheckpoint();
   desplazarAlFinal();
+}
+
+function avanzarTrasTransicion(idTransicion) {
+  const destinoId = obtenerIdSiguienteTrasTransicion(
+    preguntasActivas.value,
+    idTransicion,
+    props.inicioPreguntaId,
+  );
+  const indiceDestino = preguntasActivas.value.findIndex((pregunta) => pregunta.id === destinoId);
+  if (indiceDestino < 0) return;
+
+  modoManual.value = false;
+  errorValidacion.value = "";
+  valorCaptura.value = "";
+  indiceActual.value = avanzarSobreRespuestasIniciales(indiceDestino);
+  emitirCheckpoint();
+  desplazarAlFinal();
+}
+
+function emitirCheckpoint() {
+  if (!preguntaActual.value) return;
+  emit("checkpoint", {
+    preguntaId: preguntaActual.value.id,
+    respuestas: { ...respuestas.value },
+  });
 }
 
 function registrarMensaje(respuesta, pregunta = preguntaActual.value) {
   if (!pregunta) return;
+  pdfEnVivo?.alResponder(() => props.datos);
   mensajes.value.push({
     id: `${pregunta.id}-${mensajes.value.length}`,
     pregunta: textoPregunta(pregunta),
@@ -691,13 +835,51 @@ function registrarMensaje(respuesta, pregunta = preguntaActual.value) {
   desplazarAlFinal();
 }
 
-function responder(respuesta) {
-  respuestas.value[preguntaActual.value.id] = "SI";
+async function responder(respuesta) {
+  if (respuestaProcesando.value) return;
+  const pregunta = preguntaActual.value;
+  if (pregunta?.guardarSeccionAlContinuar) {
+    respuestaProcesando.value = true;
+    errorValidacion.value = "";
+    preguntaMensajeProcesoId.value = pregunta.id;
+    mensajeProceso.value = `Guardando la Sección ${pregunta.guardarSeccionAlContinuar}…`;
+    try {
+      if (typeof props.guardarSeccion !== "function") {
+        throw new Error("No está disponible el guardado de esta sección.");
+      }
+      const resultado = await guardarYAvanzar(
+        () => props.guardarSeccion(pregunta.guardarSeccionAlContinuar),
+        () => {
+          mensajeProceso.value = `Sección ${pregunta.guardarSeccionAlContinuar} guardada correctamente.`;
+          respuestas.value[pregunta.id] = "SI";
+          registrarMensaje(respuesta, pregunta);
+          avanzarTrasTransicion(pregunta.id);
+        },
+      );
+      if (!resultado?.ok) {
+        throw new Error(resultado?.mensaje || `No se pudo guardar la Sección ${pregunta.guardarSeccionAlContinuar}.`);
+      }
+      mensajeProceso.value = resultado.mensaje || mensajeProceso.value;
+      return;
+    } catch (error) {
+      mensajeProceso.value = "";
+      preguntaMensajeProcesoId.value = "";
+      errorValidacion.value = error.message || `No se pudo guardar la Sección ${pregunta.guardarSeccionAlContinuar}.`;
+      return;
+    } finally {
+      respuestaProcesando.value = false;
+    }
+  } else {
+    mensajeProceso.value = "";
+    preguntaMensajeProcesoId.value = "";
+  }
+  respuestas.value[pregunta.id] = "SI";
   registrarMensaje(respuesta);
   avanzar();
 }
 
 function aceptarSugerencia() {
+  mensajeProceso.value = "";
   const pregunta = preguntaActual.value;
   const valor = pregunta.sugerencia(props.datos, respuestas.value, props.contexto);
   establecerValor(pregunta.campoFormulario, valor);
@@ -707,6 +889,7 @@ function aceptarSugerencia() {
 }
 
 async function responderSiNo(valor) {
+  mensajeProceso.value = "";
   const pregunta = preguntaActual.value;
   const destinoConfigurado = valor === "SI" ? pregunta.destinoSi : pregunta.destinoNo;
   respuestaProcesando.value = true;
@@ -750,6 +933,15 @@ async function responderSiNo(valor) {
         modoManual.value = false;
         valorCaptura.value = "";
         indiceActual.value = indiceDestino;
+        if (destino === "resumen"
+          && (pregunta.id === "iniciar_delito" || pregunta.id === "agregar_otro_delito")) {
+          diagnosticarNarrativaChat(
+            "salida_seccion_5_al_resumen",
+            "narracion.narrativa",
+            props.datos?.narracion?.narrativa,
+          );
+        }
+        emitirCheckpoint();
         desplazarAlFinal();
       } else {
         avanzar();
@@ -770,6 +962,7 @@ async function ejecutarAccionSecundaria() {
   if (!accion || respuestaProcesando.value) return;
 
   respuestaProcesando.value = true;
+  mensajeProceso.value = "";
   errorValidacion.value = "";
   try {
     if (
@@ -786,6 +979,7 @@ async function ejecutarAccionSecundaria() {
     if (indiceDestino >= 0) {
       modoManual.value = false;
       indiceActual.value = indiceDestino;
+      emitirCheckpoint();
       desplazarAlFinal();
       return;
     }
@@ -799,6 +993,7 @@ async function ejecutarAccionSecundaria() {
 }
 
 function capturarTexto() {
+  mensajeProceso.value = "";
   const pregunta = preguntaActual.value;
   const valor = valorCaptura.value.trim();
   if (pregunta.obligatorio && !valor) {
@@ -827,6 +1022,7 @@ function capturarTexto() {
   if (pregunta.campoFormulario) {
     const valorAnterior = obtenerValor(pregunta.campoFormulario);
     establecerValor(pregunta.campoFormulario, valor);
+    diagnosticarNarrativaChat("respuesta_chat_procesada", pregunta.campoFormulario, valor);
     if (valorAnterior !== valor) {
       for (const ruta of pregunta.limpiarCampos || []) {
         establecerValor(ruta, "");
@@ -890,12 +1086,19 @@ watch(preguntaActual, (actual) => {
   valorCaptura.value = actual?.campoFormulario ? obtenerValor(actual.campoFormulario) || "" : "";
   filtroCatalogo.value = "";
   errorValidacion.value = "";
+  emitirCheckpoint();
   desplazarAlFinal();
+  // Solo si el foco ya estaba en la captura o se perdió al cambiar de pregunta; no se lo quita a otra parte.
+  if (document.activeElement === document.body || raiz.value?.contains(document.activeElement)) enfocarRespuesta();
 });
 
 watch(() => props.datos, desplazarAlFinal, { deep: true });
 
 onMounted(() => {
+  respuestas.value = { ...props.respuestasIniciales };
+  for (const [id, valor] of Object.entries(respuestas.value)) {
+    if (["SI", "NO"].includes(valor)) respuestasPrecargadas.value.add(id);
+  }
   if (!props.inicioPreguntaId) return;
   const indiceInicial = preguntasActivas.value.findIndex((pregunta) => pregunta.id === props.inicioPreguntaId);
   if (indiceInicial < 0) return;
@@ -907,7 +1110,9 @@ onMounted(() => {
     respuestasPrecargadas.value.add(preguntaInicial.id);
   }
   desplazarAlFinal();
+  emitirCheckpoint();
 });
+
 </script>
 
 <style scoped>
@@ -940,7 +1145,7 @@ onMounted(() => {
 }
 
 .captura-guia-header span {
-  color: #777;
+  color: #5f5f5f;
   font-size: 0.68rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -1120,7 +1325,7 @@ onMounted(() => {
 
 .captura-guia-contador {
   justify-self: end;
-  color: #777;
+  color: #5f5f5f;
   font-size: 0.7rem;
   font-weight: 400;
 }
@@ -1147,7 +1352,7 @@ onMounted(() => {
 }
 
 .captura-guia-catalogo-ayuda {
-  color: #777;
+  color: #5f5f5f;
   font-size: 0.72rem;
   font-weight: 400;
 }
@@ -1175,7 +1380,7 @@ onMounted(() => {
 }
 
 .captura-guia-resumen dt {
-  color: #777;
+  color: #5f5f5f;
   font-size: 0.72rem;
   font-weight: 700;
 }
@@ -1263,6 +1468,78 @@ onMounted(() => {
   transform: translateY(8px);
 }
 
+.captura-guia-guardado {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin: 0;
+  color: #555;
+  font-size: 0.75rem;
+}
+
+.captura-guia-guardado i {
+  width: 8px;
+  height: 8px;
+  flex: none;
+  border-radius: 50%;
+  background: #8a8a8a;
+}
+
+.captura-guia-guardado.es-guardado i { background: #2e7d46; }
+.captura-guia-guardado.es-error { color: #9c2f2f; font-weight: 700; }
+.captura-guia-guardado.es-error i { background: #9c2f2f; }
+.captura-guia-guardado.es-guardando i {
+  background: var(--guinda-chat);
+  animation: captura-pulso 900ms ease-in-out infinite alternate;
+}
+
+@keyframes captura-pulso {
+  from { opacity: 0.3; }
+  to { opacity: 1; }
+}
+
+/* La pregunta actual manda; las anteriores quedan como historial. */
+.captura-guia-burbuja.es-actual {
+  border-left: 4px solid var(--guinda-chat);
+  background: #fff;
+  color: #222;
+  font-size: 1.05rem;
+  font-weight: 700;
+  box-shadow: 0 1px 4px rgb(0 0 0 / 12%);
+}
+
+.captura-guia-conversacion { opacity: 0.85; }
+
+.captura-guia-campo input,
+.captura-guia-campo textarea,
+.captura-guia-catalogo input,
+.captura-guia-catalogo select {
+  font-size: 1rem; /* evita el acercamiento automático en iPhone/iPad */
+}
+
+.captura-guia-campo [aria-invalid="true"],
+.captura-guia-catalogo [aria-invalid="true"] {
+  border-color: #9c2f2f;
+  box-shadow: 0 0 0 1px #9c2f2f;
+}
+
+.captura-guia-error {
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+.captura-guia-chat:focus { outline: none; }
+
+.captura-guia button:focus-visible,
+.captura-guia input:focus-visible,
+.captura-guia textarea:focus-visible,
+.captura-guia select:focus-visible {
+  outline: 3px solid #c98aa6;
+  outline-offset: 2px;
+}
+
+.captura-guia button:disabled { opacity: 0.55; cursor: not-allowed; }
+
 @media (max-width: 640px) {
   .captura-guia {
     min-height: 480px;
@@ -1298,7 +1575,15 @@ onMounted(() => {
   }
 }
 
+@media (max-width: 640px) {
+  .captura-guia-header { flex-direction: column; }
+  .captura-guia-progreso { width: 100%; }
+  .captura-guia-progreso > span { text-align: left; }
+  .captura-guia-chat { max-height: 60dvh; }
+}
+
 @media (prefers-reduced-motion: reduce) {
+  .captura-guia-guardado i { animation: none !important; }
   .captura-burbuja-enter-active,
   .captura-burbuja-move,
   .captura-guia-progreso i {

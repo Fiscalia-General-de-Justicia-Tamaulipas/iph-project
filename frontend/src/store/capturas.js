@@ -1,4 +1,4 @@
-import api from "./api";
+import api from "./api.js";
 
 export async function leerCaptura(iphId, pantalla, claveLocal = "") {
   const { data } = await api.get(`/iph/${iphId}/capturas/${pantalla}`);

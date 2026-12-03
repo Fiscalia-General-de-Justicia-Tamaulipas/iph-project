@@ -418,6 +418,7 @@ async function guardarSeccion({ capturaGuiada: modoGuiado = false } = {}) {
       registroId: form.value.registro_relacional_id,
       listaCargada: listaCargada.value,
       crearNuevo: crearNuevoRegistro.value,
+      capturaGuiada: modoGuiado,
     });
     if (resultado.registroId) form.value.registro_relacional_id = resultado.registroId;
     if (resultado.capturaGuardada) {

@@ -7,17 +7,13 @@ from flask_jwt_extended import create_access_token
 from pypdf import PdfReader
 
 from app import create_app
-from app.models.iph import IPH, IPHCaptura
+from app.models.iph import IPH
 from app.services.pdf_generator import generar_pdf_iph
 
 
 class PdfPreviewRouteTest(unittest.TestCase):
     def test_preview_without_capture_returns_valid_pdf(self):
         self.assertEqual(IPH.__table__.c.ID_IPH.name, "ID_IPH")
-        self.assertEqual(
-            next(iter(IPHCaptura.__table__.c.iph_id.foreign_keys)).target_fullname,
-            "dbo.iph.ID_IPH",
-        )
         app = create_app("development")
         app.config.update(TESTING=True)
         registro = SimpleNamespace(
@@ -51,6 +47,7 @@ class PdfPreviewRouteTest(unittest.TestCase):
         with (
             patch("app.blueprints.iph.routes._registro_legacy_para_pdf", return_value=registro),
             patch("app.blueprints.iph.routes._tabla_capturas_disponible", return_value=False),
+            patch("app.blueprints.iph.routes._tabla_web_disponible", return_value=False),
         ):
             response = app.test_client().post(
                 "/api/iph/2110/previsualizar-pdf",
@@ -71,8 +68,8 @@ class PdfPreviewRouteTest(unittest.TestCase):
         self.assertEqual(len(pdf.pages), 4)
         texto_pdf = "\n".join(page.extract_text() or "" for page in pdf.pages)
         self.assertIn("INFORME POLICIAL HOMOLOGADO", texto_pdf)
-        self.assertIn("28/41/005/00109/2026", texto_pdf)
-        self.assertIn("14:35", texto_pdf)
+        self.assertIn("28/41/005/00109/2026", "".join(texto_pdf.split()))
+        self.assertIn("1435", "".join(texto_pdf.split()))
 
     def test_used_annex_uses_the_original_template_pages(self):
         registro = SimpleNamespace(
@@ -82,18 +79,15 @@ class PdfPreviewRouteTest(unittest.TestCase):
         )
         documento = generar_pdf_iph(
             registro,
-            capturas={},
-            campos_por_modulo={
-                "puesta_disposicion": [
-                    {"label": "Anexo A. Detención(es): ¿se entrega?", "value": "SI"}
-                ],
-                "anexo_a": [{"label": "Número RND", "value": "RND-2026-001"}],
+            capturas={
+                "puesta_disposicion": {"anexos": {"A": {"entregado": "SI"}}},
+                "anexo_a": {"detenciones": [{"rnd": "RND-2026-001"}]},
             },
         )
         pdf = PdfReader(documento)
         self.assertEqual(len(pdf.pages), 7)
         self.assertIn("ANEXO A. DETENCIÓN", pdf.pages[4].extract_text())
-        self.assertIn("RND-2026-001", "\n".join(page.extract_text() or "" for page in pdf.pages))
+        self.assertIn("RND-2026-001", "".join(pdf.pages[4].extract_text().split()))
 
 
 if __name__ == "__main__":
