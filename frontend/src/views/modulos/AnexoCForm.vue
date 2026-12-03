@@ -200,10 +200,12 @@ async function guardarInspeccion() {
   error.value = "";
   mensaje.value = "";
   try {
+    // La descripción viaja dentro de observaciones; el servidor rechaza campos que no son columnas.
+    const { objetos_descripcion, ...datosVehiculo } = form.value;
     const payload = {
-      ...form.value,
+      ...datosVehiculo,
       encontro_objetos: form.value.encontro_objetos === "SI" ? true : form.value.encontro_objetos === "NO" ? false : null,
-      observaciones: [form.value.observaciones, form.value.objetos_descripcion ? `Objetos encontrados: ${form.value.objetos_descripcion}` : ""].filter(Boolean).join("\n"),
+      observaciones: [form.value.observaciones, objetos_descripcion ? `Objetos encontrados: ${objetos_descripcion}` : ""].filter(Boolean).join("\n"),
     };
     const { data } = await api.post(`/iph/${props.iphId}/inspeccion_vehiculo/lista`, payload);
     vehiculos.value.push(data);

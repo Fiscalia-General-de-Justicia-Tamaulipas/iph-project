@@ -19,8 +19,12 @@
       </button>
     </nav>
 
+    <p v-if="modoCaptura === 'guiada'" class="disposicion-guia-avance" role="status">
+      Avance: {{ avanceGuiado }} de 5 secciones
+    </p>
+
     <CapturaGuiadaPuestaDisposicion
-      v-if="modoCaptura === 'guiada' && !cargandoAnexos && !cargandoPolicias && !cargandoConocimiento && !cargandoInspeccion && !cargandoNarracion"
+      v-if="modoCaptura === 'guiada' && estadoPersistenciaGuiadaLista && !cargandoAnexos && !cargandoPolicias && !cargandoConocimiento && !cargandoInspeccion && !cargandoNarracion"
       :iph-id="iphId"
       :iph="iph"
       :form="form"
@@ -32,6 +36,8 @@
       :contexto-conocimiento="contextoConocimiento"
       :errores-carga-secciones="erroresCargaSecciones"
       :guardar-completo="guardarCapturaGuiadaCompleta"
+      :estado-secciones-guiadas="estadoSeccionesGuiadas"
+      :borrador-chat="borradorChat"
       :mensaje-guardado="mensajeCapturaGuiada"
       :guardado="guardadoCompleto"
       :iniciar-en-anexos="iniciarEnAnexos"
@@ -43,6 +49,9 @@
       @actualizar-conocimiento="actualizarCampoConocimiento"
       @actualizar-inspeccion="actualizarCampoInspeccion"
       @actualizar-narracion="actualizarCampoNarracion"
+      @checkpoint="guardarCheckpointChat"
+      @seccion-guiada-guardada="emit('seccion-guiada-guardada', $event)"
+      @seccion-guiada-modificada="emit('seccion-guiada-modificada', $event)"
       @ningun-anexo="marcarSinAnexos"
       @revisar-formulario="cambiarFormularioCompleto"
       @revisar-seccion2="revisarSeccion2EnFormularioCompleto"
@@ -50,7 +59,7 @@
       @abrir-modulo="emit('abrir-modulo', $event)"
     />
     <p
-      v-if="modoCaptura === 'guiada' && (cargandoAnexos || cargandoPolicias || cargandoConocimiento || cargandoInspeccion || cargandoNarracion)"
+      v-if="modoCaptura === 'guiada' && (!estadoPersistenciaGuiadaLista || cargandoAnexos || cargandoPolicias || cargandoConocimiento || cargandoInspeccion || cargandoNarracion)"
       class="disposicion-success"
       role="status"
     >
@@ -298,6 +307,7 @@ import { leerCaptura, guardarCaptura } from "../../store/capturas";
 import { useAuthStore } from "../../store/auth";
 import { eliminarAdjunto, guardarAdjunto, listarAdjuntos, obtenerAdjunto } from "../../store/attachments";
 import { anexos } from "./capturaGuiada/anexos.js";
+import { primeraDiferenciaCapturaSeccion1, primeraDiferenciaComplementoNarracion } from "./capturaGuiada/CompararCaptura.js";
 import {
   cargarPolicias,
   combinarRegistroConCaptura,
@@ -333,6 +343,7 @@ import CapturaGuiadaPuestaDisposicion from "./CapturaGuiadaPuestaDisposicion.vue
 const props = defineProps({
   iphId: { type: [String, Number], required: true },
   iph: { type: Object, default: null },
+  estadoSeccionesGuiadas: { type: Object, default: () => ({}) },
 });
 const emit = defineEmits([
   "guardado",
@@ -342,9 +353,12 @@ const emit = defineEmits([
   "seccion2-guardado",
   "abrir-modulo",
   "campos-pdf",
+  "seccion-guiada-guardada",
+  "modo-captura",
 ]);
 const auth = useAuthStore();
 const modoCaptura = ref("guiada");
+watch(modoCaptura, (modo) => emit("modo-captura", modo), { immediate: true });
 const iniciarEnAnexos = ref(false);
 const PANTALLA_LEGACY_ANEXOS_HABILITADA = false;
 
@@ -449,6 +463,8 @@ const formConocimiento = ref(crearFormularioConocimiento(auth.usuario));
 const formInspeccion = ref(crearFormularioInspeccionLugar());
 const formNarracion = ref(crearFormularioNarracion());
 const complementoNarracionOriginal = ref({});
+const borradorChat = ref(null);
+const estadoPersistenciaGuiadaLista = ref(false);
 const camposConocimientoCapturados = ref({
   fecha_conocimiento: false,
   hora_conocimiento: false,
@@ -472,6 +488,7 @@ const capturasConfirmadas = ref({
   complementoNarracion: null,
 });
 const claveBorrador = () => `iph-pruebas:${props.iphId}:puesta_disposicion`;
+const claveBorradorChat = () => `iph-guiado:${props.iphId}:borrador`;
 const adscripcionSesion = computed(() =>
   String(auth.usuario?.UNDD_DSCRPCION || auth.usuario?.adscripcion || "").trim(),
 );
@@ -501,6 +518,7 @@ const erroresCargaSecciones = computed(() => ({
 const guardadoCompleto = computed(() =>
   Object.values(guardadoPorSeccion.value).every(Boolean),
 );
+const avanceGuiado = computed(() => Object.values(guardadoPorSeccion.value).filter(Boolean).length);
 const errorCapturaTotal = computed(() =>
   resultadoGuardadoCapturaGuiada.value
   || [errorGuardado.value, errorPolicias.value, errorConocimiento.value, errorInspeccion.value, errorNarracion.value]
@@ -586,6 +604,7 @@ async function cargarDatosNarracion() {
       `iph-pruebas:${props.iphId}:seccion-5`,
     );
     formNarracion.value = resultado.formulario;
+    registrarDiagnosticoNarrativa("carga_servidor_o_complemento", "asignación de formulario", "formNarracion");
     complementoNarracionOriginal.value = resultado.complementoOriginal;
     if (resultado.errores.length) {
       errorCargaNarracion.value = resultado.errores.map(({ parte, error }) => {
@@ -597,6 +616,7 @@ async function cargarDatosNarracion() {
     }
   } catch (error) {
     formNarracion.value = crearFormularioNarracion();
+    registrarDiagnosticoNarrativa("reinicio_tras_error_de_carga", "asignación de formulario", "formNarracion");
     errorCargaNarracion.value = `No se pudieron cargar las respuestas previas: ${error.response?.data?.msg || error.message}`;
   } finally {
     cargandoNarracion.value = false;
@@ -632,7 +652,21 @@ function actualizarCampoNarracion({ ruta, valor }) {
     actual = actual[parte];
   }
   actual[partes[partes.length - 1]] = valor;
+  registrarDiagnosticoNarrativa("propiedad_actualizada", "actualizar-narracion", ruta);
   errorNarracion.value = "";
+}
+
+function registrarDiagnosticoNarrativa(momento, evento, propiedad) {
+  const narrativa = formNarracion.value?.narrativa;
+  const texto = typeof narrativa === "string" ? narrativa : "";
+  console.info("[IPH][S5][diagnóstico]", {
+    momento,
+    evento,
+    propiedad,
+    vacia: texto.trim().length === 0,
+    longitud: texto.length,
+    hora: new Date().toISOString(),
+  });
 }
 
 function seleccionarRegistroPolicia(registro) {
@@ -673,6 +707,7 @@ async function guardarSeccion2() {
       registros: listaPolicias.value,
       registroId: formPolicias.value.registro_relacional_id,
       listaCargada: listaPoliciasCargada.value,
+      capturaGuiada: true,
     });
     if (resultado.registroId) formPolicias.value.registro_relacional_id = resultado.registroId;
     if (resultado.capturaGuardada) {
@@ -714,7 +749,33 @@ async function guardarSeccion2() {
   }
 }
 
-async function guardarCapturaGuiadaCompleta({ validacionSeccion1 = "" } = {}) {
+function persistenciaComparable(campo, valor) {
+  const booleanosInspeccion = new Set([
+    "realizo_inspeccion", "encontro_objeto", "preservo_lugar", "realizo_priorizacion",
+  ]);
+  if (booleanosInspeccion.has(campo)) {
+    if (valor === "" || valor == null) return null; // sin responder no es "No"
+    if (valor === false || valor === 0 || valor === "0") return false;
+    return valor === true || valor === 1 || valor === "1" || String(valor).toLowerCase() === "true";
+  }
+  if (valor === "" || valor === undefined) return null;
+  if (valor === null) return null;
+  return String(valor);
+}
+
+function confirmarCamposPersistidos(esperados, recibidos, campos, etiqueta) {
+  if (!recibidos || typeof recibidos !== "object") {
+    throw new Error(`El servidor no devolvió los datos de ${etiqueta} al volver a consultarlos.`);
+  }
+  const faltantes = campos.filter((campo) =>
+    persistenciaComparable(campo, esperados[campo]) !== persistenciaComparable(campo, recibidos[campo]),
+  );
+  if (faltantes.length) {
+    throw new Error(`El servidor no confirmó estos datos de ${etiqueta}: ${faltantes.join(", ")}.`);
+  }
+}
+
+async function guardarCapturaGuiadaCompleta({ seccion = null, validacionSeccion1 = "" } = {}) {
   errorPolicias.value = "";
   mensajePolicias.value = "";
   errorConocimiento.value = "";
@@ -724,37 +785,71 @@ async function guardarCapturaGuiadaCompleta({ validacionSeccion1 = "" } = {}) {
   mensajeCapturaGuiada.value = "";
   const errores = [];
 
-  if (!guardadoPorSeccion.value.puesta_disposicion) {
+  const debeGuardar = (numero) => seccion == null || seccion === numero;
+  if (debeGuardar(1) && !guardadoPorSeccion.value.puesta_disposicion) {
     if (validacionSeccion1) {
       errorGuardado.value = validacionSeccion1;
-    } else if (await guardar()) {
-      guardadoPorSeccion.value.puesta_disposicion = true;
-      capturasConfirmadas.value.puesta_disposicion = JSON.stringify(crearPayloadCaptura());
+    } else if (anexos.some(({ clave }) => ![true, false].includes(respuestasAnexos.value[clave]))) {
+      errorGuardado.value = "Responde los siete anexos antes de guardar la Sección 1.";
+    } else {
+      const payloadSeccion1 = crearPayloadCaptura();
+      if (await guardar({ emitirGuardado: false, payload: payloadSeccion1 })) {
+        let guardadoLeido;
+        let lecturaExitosa = false;
+        try {
+          guardadoLeido = await leerCaptura(props.iphId, "puesta_disposicion");
+          lecturaExitosa = true;
+        } catch (error) {
+          guardadoPorSeccion.value.puesta_disposicion = false;
+          errorGuardado.value = error.response?.data?.msg || `No se pudo confirmar la Sección 1 al volver a consultarla: ${error.message}`;
+        }
+        const rutaDiferencia = lecturaExitosa
+          ? primeraDiferenciaCapturaSeccion1(payloadSeccion1, guardadoLeido)
+          : "";
+        if (rutaDiferencia) {
+          guardadoPorSeccion.value.puesta_disposicion = false;
+          errorGuardado.value = `El servidor guardó la Sección 1, pero el dato «${rutaDiferencia}» no coincide al verificar. Tus respuestas se conservaron; puedes reintentar.`;
+        } else if (lecturaExitosa) {
+          guardadoPorSeccion.value.puesta_disposicion = true;
+          capturasConfirmadas.value.puesta_disposicion = JSON.stringify(payloadSeccion1);
+          emit("seccion-guiada-guardada", 1);
+        }
+      }
     }
     if (!guardadoPorSeccion.value.puesta_disposicion) {
       errores.push(`Sección 1 y anexos: ${errorGuardado.value || "no se pudieron guardar."}`);
     }
   }
 
-  if (!guardadoPorSeccion.value.policias) {
+  if (debeGuardar(2) && !guardadoPorSeccion.value.policias) {
     if (await guardarSeccion2()) {
       guardadoPorSeccion.value.policias = true;
       capturasConfirmadas.value.policias = JSON.stringify(datosParaCapturaPolicias(formPolicias.value));
+      emit("seccion-guiada-guardada", 2);
     } else {
       errores.push(`Sección 2: ${errorPolicias.value || "no se pudo guardar."}`);
     }
   }
 
-  if (!guardadoPorSeccion.value.conocimiento) {
+  if (debeGuardar(3) && !guardadoPorSeccion.value.conocimiento) {
     try {
       await guardarConocimiento(props.iphId, formConocimiento.value, auth.usuario);
+      const { data: registro } = await api.get(`/iph/${props.iphId}/conocimiento_hecho`);
+      const esperado = {
+        ...formConocimiento.value,
+        id_usuario: auth.usuario?.id_usuario ?? auth.usuario?.id ?? null,
+        id_estado: formConocimiento.value.id_estado || 28,
+        id_municipio: formConocimiento.value.id_municipio || auth.usuario?.id_municipio || auth.usuario?.IdMunicipio || 41,
+      };
+      confirmarCamposPersistidos(esperado, registro, Object.keys(esperado), "la Sección 3");
       guardadoPorSeccion.value.conocimiento = true;
       capturasConfirmadas.value.conocimiento = JSON.stringify(formConocimiento.value);
       errorCargaConocimiento.value = "";
       emitirCamposConocimientoPdf();
+      emit("seccion-guiada-guardada", 3);
     } catch (error) {
       errorConocimiento.value = error.response?.status >= 500
-        ? "Sección 3: el servidor no tiene disponible la tabla conocimiento_hecho. Tus respuestas se conservaron; pulsa Reintentar guardado."
+        ? "Sección 3: el servidor no confirmó el guardado. Tus respuestas se conservaron; pulsa Reintentar guardado."
         : !error.response
           ? "Sección 3: hubo un problema de conexión. Tus respuestas se conservaron; pulsa Reintentar guardado."
           : `Sección 3: no se guardó (HTTP ${error.response.status}). Tus respuestas se conservaron; pulsa Reintentar guardado.`;
@@ -762,15 +857,18 @@ async function guardarCapturaGuiadaCompleta({ validacionSeccion1 = "" } = {}) {
     }
   }
 
-  if (!guardadoPorSeccion.value.inspeccion) {
+  if (debeGuardar(4) && !guardadoPorSeccion.value.inspeccion) {
     try {
       await guardarInspeccionLugar(props.iphId, formInspeccion.value);
+      const { data: registro } = await api.get(`/iph/${props.iphId}/inspeccion_lugar`);
+      confirmarCamposPersistidos(formInspeccion.value, registro, Object.keys(formInspeccion.value), "la Sección 4");
       guardadoPorSeccion.value.inspeccion = true;
       capturasConfirmadas.value.inspeccion = JSON.stringify(formInspeccion.value);
       errorCargaInspeccion.value = "";
+      emit("seccion-guiada-guardada", 4);
     } catch (error) {
       errorInspeccion.value = error.response?.status >= 500
-        ? "Sección 4: el servidor no tiene disponible la tabla inspecciones_lugar. Tus respuestas se conservaron; pulsa Reintentar guardado."
+        ? "Sección 4: el servidor no confirmó el guardado. Tus respuestas se conservaron; pulsa Reintentar guardado."
         : !error.response
           ? "Sección 4: hubo un problema de conexión. Tus respuestas se conservaron; pulsa Reintentar guardado."
           : `Sección 4: no se guardó (HTTP ${error.response.status}). Tus respuestas se conservaron; pulsa Reintentar guardado.`;
@@ -778,15 +876,24 @@ async function guardarCapturaGuiadaCompleta({ validacionSeccion1 = "" } = {}) {
     }
   }
 
-  if (!guardadoPorSeccion.value.narracion) {
-    if (!guardadoPorParteNarracion.value.narrativa) {
+  if (debeGuardar(5) && !guardadoPorSeccion.value.narracion) {
+    registrarDiagnosticoNarrativa("antes_de_validar_guardado", "guardarCapturaGuiadaCompleta", "narrativa");
+    if (!String(formNarracion.value.narrativa || "").trim()) {
+      errorNarracion.value = "Sección 5: captura la narrativa antes de guardar.";
+      errores.push(errorNarracion.value);
+    }
+    if (!errorNarracion.value && !guardadoPorParteNarracion.value.narrativa) {
       try {
         await guardarNarrativa(props.iphId, formNarracion.value.narrativa);
+        const { data: registro } = await api.get(`/iph/${props.iphId}/narracion_primer_respondiente`);
+        if (String(registro?.narrativa ?? registro?.NARRATIVA ?? "") !== String(formNarracion.value.narrativa)) {
+          throw new Error("La narrativa no coincidió al volver a consultarla.");
+        }
         guardadoPorParteNarracion.value.narrativa = true;
         capturasConfirmadas.value.narrativa = JSON.stringify(formNarracion.value.narrativa);
       } catch (error) {
         const detalle = error.response?.status >= 500
-          ? "el servidor no tiene disponible la tabla narracion_primer_respondiente"
+          ? "el servidor no confirmó la narrativa"
           : !error.response
             ? "hubo un problema de conexión"
             : `falló con HTTP ${error.response.status}`;
@@ -795,23 +902,34 @@ async function guardarCapturaGuiadaCompleta({ validacionSeccion1 = "" } = {}) {
       }
     }
 
-    if (!guardadoPorParteNarracion.value.complemento) {
+    if (!errorNarracion.value && !guardadoPorParteNarracion.value.complemento) {
       try {
         complementoNarracionOriginal.value = await guardarComplementoNarracion(
           props.iphId,
           formNarracion.value,
           complementoNarracionOriginal.value,
         );
+        const complementoLeido = await leerCaptura(props.iphId, "seccion_5_complemento");
+        // Incluye el Anexo G y las demás claves previas, que deben quedar intactas.
+        const diferencia = primeraDiferenciaComplementoNarracion(
+          complementoNarracionOriginal.value,
+          complementoLeido,
+        );
+        if (diferencia) {
+          throw new Error(`el dato «${diferencia}» no coincide al verificar`);
+        }
         guardadoPorParteNarracion.value.complemento = true;
         capturasConfirmadas.value.complementoNarracion = JSON.stringify({
           datos: formNarracion.value.datos,
           bienes: formNarracion.value.bienes,
         });
       } catch (error) {
-        errorNarracion.value = [
-          errorNarracion.value,
-          `Sección 5 (datos del narrador y delitos): no se guardaron en seccion_5_complemento. Tus respuestas y el Anexo G se conservaron; pulsa Reintentar guardado.`,
-        ].filter(Boolean).join(" ");
+        const detalle = error.response
+          ? `no se guardaron (HTTP ${error.response.status})`
+          : error.isAxiosError
+            ? "hubo un problema de conexión"
+            : `no se pudo confirmar el guardado: ${error.message}`;
+        errorNarracion.value = `Sección 5 (datos del narrador y delitos): ${detalle}. Tus respuestas se conservaron; pulsa Reintentar guardado.`;
         errores.push(errorNarracion.value);
       }
     }
@@ -819,6 +937,7 @@ async function guardarCapturaGuiadaCompleta({ validacionSeccion1 = "" } = {}) {
     guardadoPorSeccion.value.narracion =
       guardadoPorParteNarracion.value.narrativa && guardadoPorParteNarracion.value.complemento;
     if (guardadoPorSeccion.value.narracion) errorCargaNarracion.value = "";
+    if (guardadoPorSeccion.value.narracion) emit("seccion-guiada-guardada", 5);
   }
 
   const guardadas = [];
@@ -834,8 +953,27 @@ async function guardarCapturaGuiadaCompleta({ validacionSeccion1 = "" } = {}) {
   if (!guardadoPorSeccion.value.inspeccion) pendientes.push("Sección 4");
   if (!guardadoPorSeccion.value.narracion) pendientes.push("Sección 5");
 
+  if (seccion != null) {
+    const estados = [
+      guardadoPorSeccion.value.puesta_disposicion,
+      guardadoPorSeccion.value.policias,
+      guardadoPorSeccion.value.conocimiento,
+      guardadoPorSeccion.value.inspeccion,
+      guardadoPorSeccion.value.narracion,
+    ];
+    const ok = estados[seccion - 1] === true;
+    const errorPorNumero = [errorGuardado.value, errorPolicias.value, errorConocimiento.value, errorInspeccion.value, errorNarracion.value];
+    const nombres = ["Sección 1 y sus anexos", "Sección 2", "Sección 3", "Sección 4", "Sección 5"];
+    const mensaje = ok
+      ? `${nombres[seccion - 1]} guardada correctamente.`
+      : errorPorNumero[seccion - 1] || `No se pudo confirmar el guardado de ${nombres[seccion - 1]}.`;
+    if (ok) eliminarBorradorChat();
+    return { ok, mensaje };
+  }
+
   if (guardadoCompleto.value) {
     mensajeCapturaGuiada.value = "Se guardaron la Sección 1, los anexos y las Secciones 2, 3, 4 y 5.";
+    eliminarBorradorChat();
     return { ok: true, mensaje: "" };
   }
 
@@ -983,6 +1121,93 @@ function crearPayloadCaptura() {
   return { ...form.value, anexos: anexosPayload };
 }
 
+function primeraSeccionPendienteLocal() {
+  return [
+    guardadoPorSeccion.value.puesta_disposicion,
+    guardadoPorSeccion.value.policias,
+    guardadoPorSeccion.value.conocimiento,
+    guardadoPorSeccion.value.inspeccion,
+    guardadoPorSeccion.value.narracion,
+  ].findIndex((completa) => !completa) + 1 || null;
+}
+
+function guardarCheckpointChat(checkpoint) {
+  if (!checkpoint?.preguntaId) return;
+  const seccion = primeraSeccionPendienteLocal();
+  if (!seccion) return;
+  const datos = seccion === 1
+    ? { puesta_disposicion: form.value, anexos: respuestasAnexos.value }
+    : seccion === 2
+      ? { policias: formPolicias.value }
+      : seccion === 3
+        ? { conocimiento: formConocimiento.value }
+        : seccion === 4
+          ? { inspeccion: formInspeccion.value }
+          : { narracion: formNarracion.value };
+  try {
+    localStorage.setItem(claveBorradorChat(), JSON.stringify({
+      iphId: String(props.iphId),
+      seccion,
+      preguntaId: checkpoint.preguntaId,
+      respuestas: checkpoint.respuestas || {},
+      datos,
+    }));
+  } catch (error) {
+    console.warn("No se pudo guardar el borrador local de la captura guiada.", error);
+  }
+}
+
+function restaurarBorradorChat() {
+  borradorChat.value = null;
+  try {
+    const guardado = localStorage.getItem(claveBorradorChat());
+    if (!guardado) return;
+    const borrador = JSON.parse(guardado);
+    const pendiente = primeraSeccionPendienteLocal();
+    if (String(borrador.iphId) !== String(props.iphId) || borrador.seccion !== pendiente) return;
+    const datos = borrador.datos || {};
+    if (pendiente === 1 && datos.puesta_disposicion) {
+      form.value = {
+        ...crearBorrador(),
+        ...datos.puesta_disposicion,
+        responsable: { ...crearBorrador().responsable, ...(datos.puesta_disposicion.responsable || {}) },
+        receptor: { ...crearBorrador().receptor, ...(datos.puesta_disposicion.receptor || {}) },
+      };
+      respuestasAnexos.value = { ...respuestasVacias(), ...(datos.anexos || {}) };
+    } else if (pendiente === 2 && datos.policias) {
+      formPolicias.value = { ...formPolicias.value, ...datos.policias };
+    } else if (pendiente === 3 && datos.conocimiento) {
+      formConocimiento.value = { ...formConocimiento.value, ...datos.conocimiento };
+    } else if (pendiente === 4 && datos.inspeccion) {
+      formInspeccion.value = { ...formInspeccion.value, ...datos.inspeccion };
+    } else if (pendiente === 5 && datos.narracion) {
+      formNarracion.value = {
+        ...formNarracion.value,
+        ...datos.narracion,
+        datos: { ...formNarracion.value.datos, ...(datos.narracion.datos || {}) },
+        bienes: Array.isArray(datos.narracion.bienes) ? datos.narracion.bienes : [],
+      };
+      registrarDiagnosticoNarrativa("restauración_de_borrador_local", "asignación de formulario", "formNarracion");
+    }
+    borradorChat.value = {
+      preguntaId: borrador.preguntaId,
+      respuestas: borrador.respuestas || {},
+    };
+    notificarAnexos();
+  } catch (error) {
+    console.warn("No se pudo recuperar el borrador local de la captura guiada.", error);
+  }
+}
+
+function eliminarBorradorChat() {
+  borradorChat.value = null;
+  try {
+    localStorage.removeItem(claveBorradorChat());
+  } catch (error) {
+    console.warn("No se pudo eliminar el borrador local de la captura guiada.", error);
+  }
+}
+
 function actualizarEstadoCaptura(seccion, datos) {
   const confirmada = capturasConfirmadas.value[seccion];
   if (confirmada === null) {
@@ -1032,6 +1257,7 @@ watch(formNarracion, () => {
 }, { deep: true });
 
 async function cargarBorrador() {
+  estadoPersistenciaGuiadaLista.value = false;
   errorGuardado.value = "";
   errorPolicias.value = "";
   errorConocimiento.value = "";
@@ -1063,6 +1289,7 @@ async function cargarBorrador() {
   form.value = crearBorrador();
   formInspeccion.value = crearFormularioInspeccionLugar();
   formNarracion.value = crearFormularioNarracion();
+  registrarDiagnosticoNarrativa("reinicio_al_cargar_captura", "asignación de formulario", "formNarracion");
   complementoNarracionOriginal.value = {};
   respuestasAnexos.value = respuestasVacias();
   archivos.value = [];
@@ -1101,23 +1328,48 @@ async function cargarBorrador() {
     cargarDatosInspeccion(),
     cargarDatosNarracion(),
   ]);
+  const estado = props.estadoSeccionesGuiadas || {};
+  guardadoPorSeccion.value = {
+    puesta_disposicion: estado[1] === true,
+    policias: estado[2] === true,
+    conocimiento: estado[3] === true,
+    inspeccion: estado[4] === true,
+    narracion: estado[5] === true,
+  };
+  capturasConfirmadas.value = {
+    puesta_disposicion: guardadoPorSeccion.value.puesta_disposicion ? JSON.stringify(crearPayloadCaptura()) : null,
+    policias: guardadoPorSeccion.value.policias ? JSON.stringify(datosParaCapturaPolicias(formPolicias.value)) : null,
+    conocimiento: guardadoPorSeccion.value.conocimiento ? JSON.stringify(formConocimiento.value) : null,
+    inspeccion: guardadoPorSeccion.value.inspeccion ? JSON.stringify(formInspeccion.value) : null,
+    narrativa: guardadoPorSeccion.value.narracion ? JSON.stringify(formNarracion.value.narrativa) : null,
+    complementoNarracion: guardadoPorSeccion.value.narracion ? JSON.stringify({
+      datos: formNarracion.value.datos,
+      bienes: formNarracion.value.bienes,
+    }) : null,
+  };
+  guardadoPorParteNarracion.value = {
+    narrativa: guardadoPorSeccion.value.narracion,
+    complemento: guardadoPorSeccion.value.narracion,
+  };
+  restaurarBorradorChat();
+  estadoPersistenciaGuiadaLista.value = true;
   try { archivos.value = await listarAdjuntos(props.iphId, "puesta_disposicion"); }
   catch (error) { errorArchivo.value = error.response?.data?.msg || "No se pudieron cargar los archivos del servidor."; }
   cargandoAnexos.value = false;
   abrirAutomaticamenteUnaVez();
 }
 
-async function guardar() {
+async function guardar({ emitirGuardado = true, payload = crearPayloadCaptura() } = {}) {
   errorGuardado.value = "";
   mensaje.value = "";
   try {
-    await guardarCaptura(props.iphId, "puesta_disposicion", crearPayloadCaptura());
+    await guardarCaptura(props.iphId, "puesta_disposicion", payload);
     marcarRespuestasGuardadas();
     avancesGuardados.value = true;
     guardadoPorSeccion.value.puesta_disposicion = true;
-    capturasConfirmadas.value.puesta_disposicion = JSON.stringify(crearPayloadCaptura());
+    capturasConfirmadas.value.puesta_disposicion = JSON.stringify(payload);
     mensaje.value = "Avances guardados en el servidor.";
-    emit("guardado");
+    if (emitirGuardado) emit("guardado");
     return true;
   } catch (error) {
     avancesGuardados.value = false;

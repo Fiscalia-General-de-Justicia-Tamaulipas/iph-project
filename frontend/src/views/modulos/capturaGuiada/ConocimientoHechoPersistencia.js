@@ -1,17 +1,17 @@
-import api from "../../../store/api";
+import api from "../../../store/api.js";
 
 export function crearFormularioConocimiento(usuario = {}) {
   return {
     id_institucion_informante: "",
     fecha_conocimiento: "",
-    hora_conocimiento: "00:00",
+    hora_conocimiento: "",
     id_cargo: "",
     id_estado: "28",
     id_municipio: usuario?.id_municipio ?? usuario?.IdMunicipio ?? "41",
     como_se_entero: "",
     numero_911: "",
     fecha_arribo: "",
-    hora_arribo: "00:00",
+    hora_arribo: "",
   };
 }
 
@@ -46,7 +46,7 @@ function mapearConocimiento(data, usuario) {
       ?? data.id_institucion
       ?? "",
     fecha_conocimiento: data.fecha_conocimiento ?? data.FECHA_CONOCIMIENTO ?? "",
-    hora_conocimiento: data.hora_conocimiento ?? data.HORA_CONOCIMIENTO ?? "00:00",
+    hora_conocimiento: data.hora_conocimiento ?? data.HORA_CONOCIMIENTO ?? "",
     id_cargo: data.id_cargo ?? data.ID_CARGO ?? "",
     id_estado: data.id_estado ?? data.ID_ESTADO ?? "28",
     id_municipio: data.id_municipio
@@ -57,7 +57,7 @@ function mapearConocimiento(data, usuario) {
     como_se_entero: data.como_se_entero ?? data.COMO_SE_ENTERO ?? "",
     numero_911: data.numero_911 ?? data.NUMERO_911 ?? "",
     fecha_arribo: data.fecha_arribo ?? data.FECHA_ARRIBO ?? "",
-    hora_arribo: data.hora_arribo ?? data.HORA_ARRIBO ?? "00:00",
+    hora_arribo: data.hora_arribo ?? data.HORA_ARRIBO ?? "",
   };
 }
 

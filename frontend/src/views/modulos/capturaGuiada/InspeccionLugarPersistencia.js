@@ -1,4 +1,4 @@
-import api from "../../../store/api";
+import api from "../../../store/api.js";
 
 export function crearFormularioInspeccionLugar() {
   return {
