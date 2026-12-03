@@ -8,10 +8,12 @@
       <span class="visor-pdf-zoom" aria-live="polite">{{ etiquetaZoom }}</span>
       <button type="button" aria-label="Acercar" :disabled="!url || zoom === ZOOMS.length - 1" @click="cambiarZoom(1)">+</button>
       <span class="visor-pdf-estado" role="status">{{ cargando ? "Actualizando..." : "" }}</span>
-      <button ref="botonCompleta" type="button" :aria-pressed="pantallaCompleta" @click="pantallaCompleta = !pantallaCompleta">
-        {{ pantallaCompleta ? "Salir de pantalla completa" : "Pantalla completa" }}
-      </button>
-      <button v-if="permitirOcultar && !pantallaCompleta" type="button" @click="$emit('ocultar')">Ocultar PDF</button>
+      <div class="visor-pdf-acciones">
+        <button ref="botonCompleta" type="button" class="iph-boton-accion" :aria-pressed="pantallaCompleta" @click="pantallaCompleta = !pantallaCompleta">
+          {{ pantallaCompleta ? "Salir de pantalla completa" : "Pantalla completa" }}
+        </button>
+        <button v-if="permitirOcultar && !pantallaCompleta" type="button" class="iph-boton-accion" @click="$emit('ocultar')">Ocultar PDF</button>
+      </div>
     </div>
 
     <p v-if="error" class="visor-pdf-error" role="alert">
@@ -23,6 +25,7 @@
       <a v-if="url" :href="url" target="_blank" rel="noopener">Abrir el PDF completo</a>
     </p>
 
+    <span v-if="destello" :key="destello" class="visor-pdf-destello" aria-hidden="true" @animationend="destello = 0" />
     <div ref="lienzo" class="visor-pdf-lienzo" :class="{ 'usa-pdfjs': usaPdfjs }" :tabindex="usaPdfjs ? 0 : undefined" :aria-label="usaPdfjs ? 'Página del PDF' : undefined" :role="usaPdfjs ? 'region' : undefined">
       <!-- El PDF nuevo carga detrás y reemplaza al anterior cuando está listo: no hay parpadeo. -->
       <div v-if="usaPdfjs" ref="hoja" class="visor-pdf-hoja" />
@@ -49,7 +52,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 const props = defineProps({
   url: { type: String, default: "" },
   total: { type: Number, default: 0 },
-  // Objeto nuevo en cada cambio de sección: { pagina }.
+  // Objeto nuevo en cada cambio de sección: { pagina, animar }.
   destino: { type: Object, default: () => ({ pagina: 1 }) },
   cargando: { type: Boolean, default: false },
   error: { type: String, default: "" },
@@ -69,6 +72,8 @@ const usaPdfjs = esSafari || navigator.pdfViewerEnabled === false;
 
 const pagina = ref(props.destino.pagina);
 const zoom = ref(0);
+const destello = ref(0);
+let consecutivoDestello = 0;
 const pantallaCompleta = ref(false);
 const botonCompleta = ref(null);
 const capas = ref([]);
@@ -255,7 +260,11 @@ watch(() => props.url, () => {
   if (!usaPdfjs && props.total && pagina.value > props.total) pagina.value = props.total;
   mostrar();
 }, { immediate: true });
-watch(() => props.destino, (destino) => irA(destino.pagina));
+watch(() => props.destino, (destino) => {
+  const anterior = pagina.value;
+  irA(destino.pagina);
+  if (destino.animar && pagina.value !== anterior) destello.value = ++consecutivoDestello;
+});
 watch(pantallaCompleta, () => botonCompleta.value?.focus());
 
 onMounted(() => {
@@ -286,6 +295,7 @@ onBeforeUnmount(() => {
 
 <style scoped>
 .visor-pdf {
+  position: relative;
   display: flex;
   height: 100%;
   min-height: 0;
@@ -314,7 +324,7 @@ onBeforeUnmount(() => {
   border-bottom: 1px solid #dedede;
 }
 
-.visor-pdf button {
+.visor-pdf button:not(.iph-boton-accion) {
   min-width: 44px;
   min-height: 44px;
   padding: 0.35rem 0.6rem;
@@ -331,7 +341,8 @@ onBeforeUnmount(() => {
 .visor-pdf a:focus-visible { outline: 3px solid #c98aa6; outline-offset: 2px; }
 .visor-pdf-pagina,
 .visor-pdf-zoom { min-width: 3.4rem; color: #444; font-size: 0.78rem; text-align: center; }
-.visor-pdf-estado { flex: 1 1 6rem; color: #555; font-size: 0.78rem; text-align: center; }
+.visor-pdf-acciones { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.35rem; margin-left: auto; }
+.visor-pdf-estado { flex: 1 1 5.2rem; color: #555; font-size: 0.78rem; text-align: center; }
 .visor-pdf-error { margin: 0; padding: 0.5rem 0.75rem; font-size: 0.82rem; }
 .visor-pdf-error { background: #fbeeee; color: #9c2f2f; font-weight: 700; }
 .visor-pdf-error a { color: #6b1d3f; font-weight: 700; text-decoration: underline; }
@@ -359,5 +370,27 @@ onBeforeUnmount(() => {
 .visor-pdf-hoja { width: max-content; min-width: 100%; }
 .visor-pdf-hoja :deep(canvas) { display: block; margin: 0 auto; }
 .visor-pdf-lienzo:focus-visible { outline: 3px solid #c98aa6; outline-offset: -3px; }
+
+.visor-pdf-destello {
+  position: absolute;
+  z-index: 1;
+  inset: 0;
+  border-radius: inherit;
+  background: rgb(107 29 63 / 14%);
+  box-shadow: inset 0 0 0 4px #6b1d3f;
+  opacity: 0;
+  pointer-events: none;
+  animation: visor-destello 1000ms ease-out;
+}
+
+@keyframes visor-destello {
+  0%, 100% { opacity: 0; }
+  25% { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .visor-pdf .visor-pdf-destello { animation-duration: 1000ms !important; } /* ya es solo fundido */
+}
+
 .visor-pdf-vacio { padding: 1rem; color: #555; }
 </style>

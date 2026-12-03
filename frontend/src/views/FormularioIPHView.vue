@@ -61,43 +61,43 @@
           <div class="iph-reference-actions">
             <button
               type="button"
-              class="iph-preview-button"
+              class="iph-boton-accion"
               :disabled="previsualizandoPantalla"
               @click="previsualizarPantalla"
             >
-              {{ previsualizandoPantalla ? "GENERANDO VISTA PREVIA..." : "VISTA PREVIA PDF" }}
+              {{ previsualizandoPantalla ? "Generando vista previa..." : "Vista previa PDF" }}
             </button>
             <button
               v-if="iph?.estado === 'ACTIVA'"
               type="button"
-              class="iph-finish-button"
+              class="iph-boton-accion"
               :disabled="finalizando"
               @click="finalizarIPH"
             >
-              {{ finalizando ? "FINALIZANDO..." : "FINALIZAR IPH" }}
+              {{ finalizando ? "Finalizando..." : "Finalizar IPH" }}
             </button>
             <button
               v-if="seccionActiva.id === 'seccion-1'"
               type="button"
-              class="iph-primary-button"
+              class="iph-primary-button iph-boton-accion"
               disabled
               title="El flujo de supervisión aún no está integrado."
             >
-              PARA SUPERVISAR
+              Para supervisar
             </button>
             <button
               v-else
               type="button"
-              class="iph-primary-button"
+              class="iph-primary-button iph-boton-accion"
               :disabled="exportando || vistaPreviaCargando"
               @click="exportarPDF"
             >
               {{
                 exportando
-                  ? "GENERANDO..."
+                  ? "Generando..."
                   : iph?.estado === "TERMINADA"
-                    ? "EXPORTAR PDF FINAL"
-                    : "EXPORTAR VISTA PREVIA"
+                    ? "Exportar PDF final"
+                    : "Exportar vista previa"
               }}
             </button>
             <p v-if="errorVistaPrevia" class="iph-preview-error" role="alert">
@@ -733,10 +733,10 @@ function camposDelChat() {
 }
 
 provide("pdfEnVivo", {
-  alCambiarSeccion(seccion) {
+  alCambiarSeccion(seccion, animar = false) {
     if (!flujoGuiadoActivo.value) return;
     const numero = moduloActivo.value === "conocimiento_hecho" ? "3" : seccion;
-    destinoPdf.value = { pagina: PAGINA_POR_SECCION[numero] || 1 };
+    destinoPdf.value = { pagina: PAGINA_POR_SECCION[numero] || 1, animar };
   },
   alResponder(leerDatos) {
     if (!flujoGuiadoActivo.value) return;
