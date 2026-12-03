@@ -124,3 +124,8 @@ test("una pregunta oculta al reanudar cae en la siguiente pregunta activa y no v
   assert.equal(obtenerIdSiguienteTrasTransicion(activas, "transicion", "pendiente"), "pendiente");
 });
 
+test("responder si se firma la narrativa no reemplaza los datos del narrador", () => {
+  const pregunta = crearPreguntasNarracion(0).find(({ id }) => id === "narrador_firmo");
+  assert.deepEqual(pregunta.alResponder("SI"), { "datos.firmo": true });
+  assert.deepEqual(pregunta.alResponder("NO"), { "datos.firmo": false });
+});

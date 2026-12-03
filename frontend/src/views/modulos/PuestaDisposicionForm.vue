@@ -307,7 +307,7 @@ import { leerCaptura, guardarCaptura } from "../../store/capturas";
 import { useAuthStore } from "../../store/auth";
 import { eliminarAdjunto, guardarAdjunto, listarAdjuntos, obtenerAdjunto } from "../../store/attachments";
 import { anexos } from "./capturaGuiada/anexos.js";
-import { primeraDiferenciaCapturaSeccion1 } from "./capturaGuiada/CompararCaptura.js";
+import { primeraDiferenciaCapturaSeccion1, primeraDiferenciaComplementoNarracion } from "./capturaGuiada/CompararCaptura.js";
 import {
   cargarPolicias,
   combinarRegistroConCaptura,
@@ -910,16 +910,13 @@ async function guardarCapturaGuiadaCompleta({ seccion = null, validacionSeccion1
           complementoNarracionOriginal.value,
         );
         const complementoLeido = await leerCaptura(props.iphId, "seccion_5_complemento");
-        if (JSON.stringify(complementoLeido?.datos) !== JSON.stringify(formNarracion.value.datos)
-          || JSON.stringify(complementoLeido?.bienes) !== JSON.stringify(formNarracion.value.bienes)) {
-          throw new Error("El narrador o la clasificación del delito no coincidió al volver a consultarlos.");
-        }
-        const clavesConservadas = Object.keys(complementoNarracionOriginal.value || {})
-          .filter((clave) => !["datos", "bienes"].includes(clave));
-        if (clavesConservadas.some((clave) =>
-          JSON.stringify(complementoLeido?.[clave]) !== JSON.stringify(complementoNarracionOriginal.value[clave]),
-        )) {
-          throw new Error("El Anexo G u otra información previa no se confirmó intacta al guardar la Sección 5.");
+        // Incluye el Anexo G y las demás claves previas, que deben quedar intactas.
+        const diferencia = primeraDiferenciaComplementoNarracion(
+          complementoNarracionOriginal.value,
+          complementoLeido,
+        );
+        if (diferencia) {
+          throw new Error(`el dato «${diferencia}» no coincide al verificar`);
         }
         guardadoPorParteNarracion.value.complemento = true;
         capturasConfirmadas.value.complementoNarracion = JSON.stringify({
@@ -927,10 +924,12 @@ async function guardarCapturaGuiadaCompleta({ seccion = null, validacionSeccion1
           bienes: formNarracion.value.bienes,
         });
       } catch (error) {
-        errorNarracion.value = [
-          errorNarracion.value,
-          `Sección 5 (datos del narrador y delitos): no se guardaron en seccion_5_complemento. Tus respuestas y el Anexo G se conservaron; pulsa Reintentar guardado.`,
-        ].filter(Boolean).join(" ");
+        const detalle = error.response
+          ? `no se guardaron (HTTP ${error.response.status})`
+          : error.isAxiosError
+            ? "hubo un problema de conexión"
+            : `no se pudo confirmar el guardado: ${error.message}`;
+        errorNarracion.value = `Sección 5 (datos del narrador y delitos): ${detalle}. Tus respuestas se conservaron; pulsa Reintentar guardado.`;
         errores.push(errorNarracion.value);
       }
     }

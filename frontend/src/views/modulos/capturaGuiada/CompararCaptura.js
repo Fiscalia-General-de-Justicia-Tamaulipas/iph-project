@@ -36,6 +36,11 @@ function diferenciaEn(valorEsperado, valorRecibido, ruta) {
   return ruta || "puesta_disposicion";
 }
 
+// El servidor devuelve las claves en otro orden: se compara el contenido, no el texto JSON.
+export function primeraDiferenciaComplementoNarracion(esperado, recibido) {
+  return diferenciaEn(JSON.parse(JSON.stringify(esperado)), recibido, "seccion_5_complemento");
+}
+
 export function primeraDiferenciaCapturaSeccion1(esperado, recibido) {
   return diferenciaEn(esperado, recibido, "puesta_disposicion");
 }

@@ -16,7 +16,7 @@ import {
   guardarPolicias,
 } from "../src/views/modulos/capturaGuiada/PoliciasPersistencia.js";
 import { cargarEstadoSecciones } from "../src/views/modulos/capturaGuiada/EstadoPersistencia.js";
-import { primeraDiferenciaCapturaSeccion1 } from "../src/views/modulos/capturaGuiada/CompararCaptura.js";
+import { primeraDiferenciaCapturaSeccion1, primeraDiferenciaComplementoNarracion } from "../src/views/modulos/capturaGuiada/CompararCaptura.js";
 import {
   avanceSecciones,
   calcularEstadoSecciones,
@@ -491,3 +491,26 @@ test("estado del menú se reconstruye con GET de cada persistencia existente", a
   assert.equal(rutasConsultadas.length, 7);
 });
 
+
+test("Sección 5 acepta las claves reordenadas por el servidor y detecta cambios reales", () => {
+  const enviado = {
+    datos: { primer_apellido: "FICTICIO", nombres: "ANA", firmo: true },
+    bienes: [{ bien_juridico: "EL PATRIMONIO", tipo_delito: "FRAUDE", id: "1" }],
+    anexo_g: { texto: "previo" },
+  };
+  const leido = {
+    anexo_g: { texto: "previo" },
+    bienes: [{ bien_juridico: "EL PATRIMONIO", id: "1", tipo_delito: "FRAUDE" }],
+    datos: { firmo: true, nombres: "ANA", primer_apellido: "FICTICIO" },
+  };
+  assert.equal(primeraDiferenciaComplementoNarracion(enviado, leido), null);
+  assert.equal(
+    primeraDiferenciaComplementoNarracion(enviado, { ...leido, datos: { ...leido.datos, nombres: "OTRA" } }),
+    "seccion_5_complemento.datos.nombres",
+  );
+  assert.equal(
+    primeraDiferenciaComplementoNarracion(enviado, { ...leido, anexo_g: {} }),
+    "seccion_5_complemento.anexo_g.texto",
+  );
+  assert.equal(primeraDiferenciaComplementoNarracion(enviado, null), "seccion_5_complemento");
+});

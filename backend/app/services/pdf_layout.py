@@ -19,6 +19,22 @@ ESTILO = {
     "debug": {"color": (1, 0, 0), "grosor": 0.35},
 }
 
+# Título sin "(IPH2019)", superpuesto en la página 1. activo=False deja el título original.
+# Medido en la plantilla: tinta x 198.1-411.0, y 653.65-662.95; la franja dorada empieza en y 653.55.
+TITULO = {
+    "activo": True,
+    "pagina": 1,
+    "texto": "INFORME POLICIAL HOMOLOGADO",
+    "fuente": "Helvetica-Bold",  # mismas medidas que Arial Bold
+    "tamano": 9.94,
+    "ancho": 173.96,  # ancho de este texto en la plantilla (Arial Bold ligeramente ensanchada)
+    "centro": 304.59,  # centro del título original
+    "base": 655.68,
+    "tapa": {"x0": 196.9, "x1": 412.3, "y0": 653.58, "y1": 663.4},
+    "fondo": (1, 1, 1),
+    "color": (0, 0, 0),
+}
+
 # Páginas de la plantilla (base 1) de cada parte del informe.
 PAGINAS_BASE = (1, 2, 3, 4)
 PAGINAS_ANEXO = {"A": (5, 6, 7), "B": (8,), "C": (9,), "D": (10, 11), "E": (12, 13), "F": (14,), "G": (15,)}

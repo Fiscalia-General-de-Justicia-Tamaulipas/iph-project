@@ -111,7 +111,7 @@ export function crearPreguntasNarracion(cantidadDelitos = 0) {
         ? datos.narracion.datos.firmo ? "SI" : "NO"
         : "",
       confirmarRespuestaInicial: true,
-      alResponder: (respuesta) => ({ datos: { firmo: respuesta === "SI" } }),
+      alResponder: (respuesta) => ({ "datos.firmo": respuesta === "SI" }),
     },
     {
       id: "iniciar_delito",

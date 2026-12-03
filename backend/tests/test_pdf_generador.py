@@ -1,14 +1,16 @@
 """El PDF coloca cada dato en su lugar y nunca imprime claves internas. Datos ficticios."""
+import hashlib
 import io
 import re
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 from pypdf import PdfReader
 
 from app.services import pdf_layout as layout
 from app.services.pdf_datos import Lector, anexos_solicitados, si_no
-from app.services.pdf_generator import _Pintor, generar_pdf_con_reporte
+from app.services.pdf_generator import PLANTILLA_IPH, _Pintor, generar_pdf_con_reporte
 
 IPH = SimpleNamespace(id=1, folio_interno="28/41/005/00109/2026", no_referencia="28FT04041031220261430",
                       no_expediente="", fecha_puesta_disposicion=None, hora_puesta_disposicion=None)
@@ -140,6 +142,62 @@ class ContenidoTest(unittest.TestCase):
         pdf, _ = generar(capturas())
         firmas = [t for t, x, y in textos(pdf.pages[0]) if 330 < y < 342 and x > 110 or 211 < y < 222 and x > 110]
         self.assertEqual(firmas, [])
+
+
+class TituloTest(unittest.TestCase):
+    """El título se superpone sin "(IPH2019)" y sin tocar nada más."""
+    TODOS = dict(A="SI", B="SI", C="SI", D="SI", E="SI", F="SI")
+
+    @staticmethod
+    def negritas(pagina):
+        hallados = []
+        pagina.extract_text(visitor_text=lambda t, cm, tm, f, s: hallados.append(
+            (t.strip(), tm[4], tm[5])) if t.strip() and f and f.get("/BaseFont") == "/Helvetica-Bold" else None)
+        return hallados
+
+    @staticmethod
+    def contenidos(pdf):
+        return [p.get_contents().get_data() for p in pdf.pages]
+
+    def test_escribe_el_titulo_centrado_y_tapa_el_original(self):
+        t = layout.TITULO
+        pagina = generar(capturas())[0].pages[0]
+        (texto, x, y), = self.negritas(pagina)
+        self.assertEqual(texto, "INFORME POLICIAL HOMOLOGADO")
+        self.assertAlmostEqual(x + t["ancho"] / 2, t["centro"], places=2)
+        self.assertAlmostEqual(y, t["base"], places=2)
+        tapa = t["tapa"]
+        esperado = (tapa["x0"], tapa["y0"], tapa["x1"] - tapa["x0"], tapa["y1"] - tapa["y0"])
+        contenido = pagina.get_contents().get_data().decode("latin-1")
+        rectangulos = [tuple(map(float, r)) for r in re.findall(
+            r"([\d.]+) ([\d.]+) ([\d.]+) ([\d.]+) re\s+f", contenido)]
+        self.assertEqual(sum(all(abs(u - v) < 0.01 for u, v in zip(r, esperado)) for r in rectangulos), 1)
+
+    def test_la_tapa_cubre_la_tinta_y_no_toca_la_franja_ni_los_campos(self):
+        tapa = layout.TITULO["tapa"]
+        self.assertTrue(tapa["x0"] < 198.1 and 411.0 < tapa["x1"])
+        self.assertTrue(653.55 < tapa["y0"] < 653.65 and 662.95 < tapa["y1"])
+        for nombre, c in layout.CAMPOS.items():
+            if c["pagina"] != layout.TITULO["pagina"]:
+                continue
+            alturas = [l[2] for l in c["lineas"]] if "lineas" in c else [c.get("y", c.get("y0"))]
+            arriba = [c["y1"]] if "y1" in c else [a + layout.ESTILO["linea"]["fuente"] for a in alturas]
+            for bajo, alto in zip(alturas, arriba):
+                self.assertTrue(alto <= tapa["y0"] or bajo >= tapa["y1"], nombre)
+
+    def test_bandera_y_demas_paginas_iguales(self):
+        con = self.contenidos(generar(capturas(**self.TODOS))[0])
+        with mock.patch.dict(layout.TITULO, activo=False):
+            pdf = generar(capturas(**self.TODOS))[0]
+            sin = self.contenidos(pdf)
+            self.assertEqual(self.negritas(pdf.pages[0]), [])
+        self.assertEqual(len(con), len(sin))
+        self.assertNotEqual(con[0], sin[0])
+        self.assertEqual(con[1:], sin[1:])
+
+    def test_plantilla_intacta(self):
+        self.assertEqual(hashlib.sha256(PLANTILLA_IPH.read_bytes()).hexdigest(),
+                         "5e9341e63a4c8681538601ebdf887603e719f4c4e976d3b18bb56ab65b6ca8b3")
 
 
 class SinResponderTest(unittest.TestCase):

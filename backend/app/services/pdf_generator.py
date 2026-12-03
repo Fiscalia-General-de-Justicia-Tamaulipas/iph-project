@@ -154,6 +154,23 @@ class _Pintor:
             self.reporte["imagenes_invalidas"].append(nombre)
             registro_log.warning("PDF IPH: no se pudo colocar %s (%s).", nombre, type(error).__name__)
 
+    def titulo(self):
+        """Tapa el título de la plantilla y lo reescribe sin la leyenda del año."""
+        t = layout.TITULO
+        if not t["activo"] or t["pagina"] not in self.lienzos:
+            return
+        lienzo, tapa = self.lienzos[t["pagina"]], t["tapa"]
+        lienzo.saveState()
+        lienzo.setFillColorRGB(*t["fondo"])
+        lienzo.rect(tapa["x0"], tapa["y0"], tapa["x1"] - tapa["x0"], tapa["y1"] - tapa["y0"], stroke=0, fill=1)
+        lienzo.setFillColorRGB(*t["color"])
+        texto = lienzo.beginText(t["centro"] - t["ancho"] / 2, t["base"])
+        texto.setFont(t["fuente"], t["tamano"])
+        texto.setHorizScale(100 * t["ancho"] / stringWidth(t["texto"], t["fuente"], t["tamano"]))
+        texto.textOut(t["texto"])
+        lienzo.drawText(texto)
+        lienzo.restoreState()
+
     def cajas(self, pagina):
         lienzo = self.lienzos[pagina]
         lienzo.saveState()
@@ -253,6 +270,7 @@ def generar_pdf_con_reporte(iph, capturas=None, relacionales=None, croquis=None,
             buffers[pagina] = BytesIO()
             lienzos[pagina] = canvas.Canvas(buffers[pagina], pagesize=(float(caja.width), float(caja.height)), pageCompression=1)
         pintor = _Pintor(lienzos, reporte, debug)
+        pintor.titulo()  # antes que los datos: nunca los cubre
         for nombre, valor in hoja.valores.items():
             pintor.campo(nombre, valor)
         for pagina in hoja.paginas:
