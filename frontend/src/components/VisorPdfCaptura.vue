@@ -1,14 +1,12 @@
 <template>
   <div class="visor-pdf" :class="{ 'es-completa': pantallaCompleta }" @keydown.esc="pantallaCompleta = false">
     <div class="visor-pdf-barra" role="toolbar" aria-label="Controles del PDF">
-      <template v-if="controlable">
-        <button type="button" aria-label="Página anterior" :disabled="!url || pagina <= 1" @click="irA(pagina - 1)">‹</button>
-        <span class="visor-pdf-pagina" aria-live="polite">{{ pagina }}{{ total ? ` de ${total}` : "" }}</span>
-        <button type="button" aria-label="Página siguiente" :disabled="!url || (total && pagina >= total)" @click="irA(pagina + 1)">›</button>
-        <button type="button" aria-label="Alejar" :disabled="!url || zoom === 0" @click="cambiarZoom(-1)">−</button>
-        <span class="visor-pdf-zoom" aria-live="polite">{{ etiquetaZoom }}</span>
-        <button type="button" aria-label="Acercar" :disabled="!url || zoom === ZOOMS.length - 1" @click="cambiarZoom(1)">+</button>
-      </template>
+      <button type="button" aria-label="Página anterior" :disabled="!url || pagina <= 1" @click="irA(pagina - 1)">‹</button>
+      <span class="visor-pdf-pagina" aria-live="polite">{{ pagina }}{{ totalPaginas ? ` de ${totalPaginas}` : "" }}</span>
+      <button type="button" aria-label="Página siguiente" :disabled="!url || (totalPaginas && pagina >= totalPaginas)" @click="irA(pagina + 1)">›</button>
+      <button type="button" aria-label="Alejar" :disabled="!url || zoom === 0" @click="cambiarZoom(-1)">−</button>
+      <span class="visor-pdf-zoom" aria-live="polite">{{ etiquetaZoom }}</span>
+      <button type="button" aria-label="Acercar" :disabled="!url || zoom === ZOOMS.length - 1" @click="cambiarZoom(1)">+</button>
       <span class="visor-pdf-estado" role="status">{{ cargando ? "Actualizando..." : "" }}</span>
       <button ref="botonCompleta" type="button" :aria-pressed="pantallaCompleta" @click="pantallaCompleta = !pantallaCompleta">
         {{ pantallaCompleta ? "Salir de pantalla completa" : "Pantalla completa" }}
@@ -19,16 +17,16 @@
     <p v-if="error" class="visor-pdf-error" role="alert">
       {{ error }} <button type="button" @click="$emit('reintentar')">Reintentar</button>
     </p>
-    <p v-if="!controlable" class="visor-pdf-aviso">
-      {{ sinVisor
-        ? "Este navegador no puede mostrar el PDF aquí."
-        : "Safari puede mostrar solo la primera página y no permite cambiarla desde aquí." }}
+    <p v-if="errorPdfjs" class="visor-pdf-error" role="alert">
+      {{ errorPdfjs }}
+      <button type="button" @click="mostrar">Reintentar</button>
       <a v-if="url" :href="url" target="_blank" rel="noopener">Abrir el PDF completo</a>
     </p>
 
-    <div class="visor-pdf-lienzo">
+    <div ref="lienzo" class="visor-pdf-lienzo" :class="{ 'usa-pdfjs': usaPdfjs }" :tabindex="usaPdfjs ? 0 : undefined" :aria-label="usaPdfjs ? 'Página del PDF' : undefined" :role="usaPdfjs ? 'region' : undefined">
       <!-- El PDF nuevo carga detrás y reemplaza al anterior cuando está listo: no hay parpadeo. -->
-      <template v-if="!sinVisor">
+      <div v-if="usaPdfjs" ref="hoja" class="visor-pdf-hoja" />
+      <template v-else>
         <iframe
           v-for="capa in capas"
           :key="capa.id"
@@ -46,7 +44,7 @@
 </template>
 
 <script setup>
-import { computed, onBeforeUnmount, ref, watch } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 
 const props = defineProps({
   url: { type: String, default: "" },
@@ -66,8 +64,8 @@ const ESPERA_MAXIMA_MS = 5000;
 const agente = navigator.userAgent;
 const esIOS = /iPad|iPhone|iPod/.test(agente) || (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1);
 const esSafari = esIOS || (/Safari/.test(agente) && !/Chrome|Chromium|Android|Edg/.test(agente));
-const sinVisor = navigator.pdfViewerEnabled === false;
-const controlable = !sinVisor && !esSafari;
+// iPad, iPhone y Safari usan pdf.js; también los navegadores sin visor propio (Chrome de Android).
+const usaPdfjs = esSafari || navigator.pdfViewerEnabled === false;
 
 const pagina = ref(props.destino.pagina);
 const zoom = ref(0);
@@ -77,9 +75,142 @@ const capas = ref([]);
 let consecutivo = 0;
 let temporizadores = [];
 
+// --- pdf.js: se descarga solo si este navegador lo necesita y siempre desde nuestro sitio. ---
+const PUNTOS_A_PIXELES = 96 / 72;
+const MAXIMO_PIXELES = 8_000_000; // los iPad limitan la memoria de cada lienzo
+const ESPERA_AJUSTE_MS = 150;
+const FUENTES = import.meta.glob("/node_modules/pdfjs-dist/standard_fonts/LiberationSans-*.ttf", {
+  query: "?url",
+  import: "default",
+});
+const lienzo = ref(null);
+const hoja = ref(null);
+const errorPdfjs = ref("");
+const paginasPdfjs = ref(0);
+let bibliotecaPdfjs = null;
+let trabajadorPdfjs = null;
+let motorPdfjs = null;
+let documentoPdfjs = null;
+let urlCargada = "";
+let turno = 0;
+let dibujoEnCurso = null;
+let observadorAncho = null;
+let temporizadorAncho;
+let desmontado = false;
+const totalPaginas = computed(() => (usaPdfjs && paginasPdfjs.value) || props.total);
+
+class FuentesLocales {
+  async fetch({ filename }) {
+    const cargar = FUENTES[`/node_modules/pdfjs-dist/standard_fonts/${filename}`];
+    if (!cargar) throw new Error(`Fuente no disponible: ${filename}`);
+    const respuesta = await window.fetch(await cargar());
+    if (!respuesta.ok) throw new Error(`No se pudo cargar la fuente: ${filename}`);
+    return new Uint8Array(await respuesta.arrayBuffer());
+  }
+}
+
+async function cargarPdfjs() {
+  bibliotecaPdfjs ??= Promise.all([
+    import("pdfjs-dist/legacy/build/pdf.min.mjs"),
+    import("pdfjs-dist/legacy/build/pdf.worker.min.mjs?worker"),
+  ]).then(([pdfjs, { default: Trabajador }]) => {
+    if (desmontado) throw new Error("El visor se cerró.");
+    trabajadorPdfjs = new Trabajador();
+    // Un solo motor compartido: cerrar el PDF anterior no interrumpe al nuevo.
+    motorPdfjs = new pdfjs.PDFWorker({ port: trabajadorPdfjs });
+    return pdfjs;
+  }).catch((error) => {
+    bibliotecaPdfjs = null; // permite reintentar
+    throw error;
+  });
+  return bibliotecaPdfjs;
+}
+
+async function abrirDocumento(url) {
+  if (documentoPdfjs && urlCargada === url) return documentoPdfjs;
+  const datos = await (await window.fetch(url)).arrayBuffer();
+  const pdfjs = await cargarPdfjs();
+  return pdfjs.getDocument({
+    data: datos,
+    worker: motorPdfjs,
+    isEvalSupported: false,
+    useSystemFonts: false,
+    useWorkerFetch: false,
+    standardFontDataUrl: "/",
+    StandardFontDataFactory: FuentesLocales,
+  }).promise;
+}
+
+async function dibujar() {
+  const miTurno = ++turno;
+  dibujoEnCurso?.cancel();
+  dibujoEnCurso = null;
+  errorPdfjs.value = "";
+  if (!props.url) {
+    hoja.value?.replaceChildren();
+    return;
+  }
+  // Con el visor oculto no hay ancho; el observador dibuja al mostrarlo.
+  if (!lienzo.value?.clientWidth) return;
+  const url = props.url;
+  try {
+    const documento = await abrirDocumento(url);
+    if (miTurno !== turno) {
+      if (documento !== documentoPdfjs) documento.destroy();
+      return;
+    }
+    if (documento !== documentoPdfjs) {
+      documentoPdfjs?.destroy();
+      documentoPdfjs = documento;
+      urlCargada = url;
+      paginasPdfjs.value = documento.numPages;
+    }
+    const numero = Math.min(pagina.value, documento.numPages);
+    pagina.value = numero;
+    const paginaPdf = await documento.getPage(numero);
+    if (miTurno !== turno) return;
+    const natural = paginaPdf.getViewport({ scale: 1 });
+    const escala = zoom.value === 0
+      ? lienzo.value.clientWidth / natural.width
+      : (ZOOMS[zoom.value] / 100) * PUNTOS_A_PIXELES;
+    const ancho = natural.width * escala;
+    const alto = natural.height * escala;
+    const densidad = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAXIMO_PIXELES / (ancho * alto)));
+    const nuevo = document.createElement("canvas");
+    nuevo.width = Math.floor(ancho * densidad);
+    nuevo.height = Math.floor(alto * densidad);
+    nuevo.style.width = `${Math.floor(ancho)}px`;
+    nuevo.style.height = `${Math.floor(alto)}px`;
+    nuevo.setAttribute("role", "img");
+    nuevo.setAttribute("aria-label", `Página ${numero} de ${documento.numPages} del IPH`);
+    const tarea = paginaPdf.render({
+      canvasContext: nuevo.getContext("2d", { alpha: false }),
+      viewport: paginaPdf.getViewport({ scale: escala * densidad }),
+    });
+    dibujoEnCurso = tarea;
+    await tarea.promise;
+    if (miTurno !== turno) return;
+    // Se cambia la hoja completa de una vez: la anterior se ve hasta este momento.
+    const anterior = hoja.value.firstElementChild;
+    const cambioPagina = hoja.value.dataset.pagina !== String(numero);
+    hoja.value.replaceChildren(nuevo);
+    hoja.value.dataset.pagina = String(numero);
+    if (anterior) anterior.width = 0; // libera memoria
+    if (cambioPagina) lienzo.value.scrollTop = 0;
+  } catch (error) {
+    if (miTurno !== turno || error?.name === "RenderingCancelledException") return;
+    console.error("No se pudo dibujar el PDF:", error);
+    errorPdfjs.value = "No se pudo mostrar el PDF aquí.";
+  }
+}
+
 const etiquetaZoom = computed(() => (zoom.value === 0 ? "Ancho" : `${ZOOMS[zoom.value]}%`));
 
 function mostrar() {
+  if (usaPdfjs) {
+    dibujar();
+    return;
+  }
   temporizadores.forEach(window.clearTimeout);
   temporizadores = [];
   if (!props.url) {
@@ -108,11 +239,11 @@ function activar(id) {
 }
 
 function irA(nueva) {
-  const limite = props.total || nueva;
+  const limite = totalPaginas.value || nueva;
   const valida = Math.min(Math.max(1, nueva), limite);
   if (valida === pagina.value) return;
   pagina.value = valida;
-  if (controlable) mostrar();
+  mostrar();
 }
 
 function cambiarZoom(paso) {
@@ -121,13 +252,36 @@ function cambiarZoom(paso) {
 }
 
 watch(() => props.url, () => {
-  if (props.total && pagina.value > props.total) pagina.value = props.total;
+  if (!usaPdfjs && props.total && pagina.value > props.total) pagina.value = props.total;
   mostrar();
 }, { immediate: true });
 watch(() => props.destino, (destino) => irA(destino.pagina));
 watch(pantallaCompleta, () => botonCompleta.value?.focus());
 
-onBeforeUnmount(() => temporizadores.forEach(window.clearTimeout));
+onMounted(() => {
+  if (!usaPdfjs) return;
+  let anchoPrevio = 0;
+  observadorAncho = new ResizeObserver(() => {
+    const ancho = lienzo.value?.clientWidth || 0;
+    if (!ancho || ancho === anchoPrevio) return;
+    anchoPrevio = ancho;
+    window.clearTimeout(temporizadorAncho);
+    temporizadorAncho = window.setTimeout(dibujar, ESPERA_AJUSTE_MS);
+  });
+  observadorAncho.observe(lienzo.value);
+});
+
+onBeforeUnmount(() => {
+  temporizadores.forEach(window.clearTimeout);
+  window.clearTimeout(temporizadorAncho);
+  observadorAncho?.disconnect();
+  desmontado = true;
+  turno += 1;
+  dibujoEnCurso?.cancel();
+  documentoPdfjs?.destroy();
+  motorPdfjs?.destroy();
+  trabajadorPdfjs?.terminate();
+});
 </script>
 
 <style scoped>
@@ -178,11 +332,9 @@ onBeforeUnmount(() => temporizadores.forEach(window.clearTimeout));
 .visor-pdf-pagina,
 .visor-pdf-zoom { min-width: 3.4rem; color: #444; font-size: 0.78rem; text-align: center; }
 .visor-pdf-estado { flex: 1 1 6rem; color: #555; font-size: 0.78rem; text-align: center; }
-.visor-pdf-error,
-.visor-pdf-aviso { margin: 0; padding: 0.5rem 0.75rem; font-size: 0.82rem; }
+.visor-pdf-error { margin: 0; padding: 0.5rem 0.75rem; font-size: 0.82rem; }
 .visor-pdf-error { background: #fbeeee; color: #9c2f2f; font-weight: 700; }
-.visor-pdf-aviso { background: #f5f5f5; color: #444; }
-.visor-pdf-aviso a { color: #6b1d3f; font-weight: 700; text-decoration: underline; }
+.visor-pdf-error a { color: #6b1d3f; font-weight: 700; text-decoration: underline; }
 
 .visor-pdf-lienzo {
   position: relative;
@@ -203,5 +355,9 @@ onBeforeUnmount(() => temporizadores.forEach(window.clearTimeout));
 }
 
 .visor-pdf-lienzo iframe.esta-lista { opacity: 1; }
+.visor-pdf-lienzo.usa-pdfjs { scrollbar-gutter: stable; }
+.visor-pdf-hoja { width: max-content; min-width: 100%; }
+.visor-pdf-hoja :deep(canvas) { display: block; margin: 0 auto; }
+.visor-pdf-lienzo:focus-visible { outline: 3px solid #c98aa6; outline-offset: -3px; }
 .visor-pdf-vacio { padding: 1rem; color: #555; }
 </style>
