@@ -3044,3 +3044,10 @@ button.iph-boton-accion:not(.iph-primary-button):hover:not(:disabled) { backgrou
   .dashboard .breadcrumb { overflow: hidden; letter-spacing: 0.02em; text-overflow: ellipsis; }
   .dashboard .breadcrumb span { margin: 0 4px; }
 }
+
+/* Celular (<= 768px): el menú lateral de secciones se oculta y el contenido usa todo el ancho.
+   El componente sigue montado; el bloqueo secuencial no depende del menú. */
+@media (max-width: 768px) {
+  .iph-layout { grid-template-columns: minmax(0, 1fr); }
+  .iph-layout > .iph-sidebar { display: none; }
+}

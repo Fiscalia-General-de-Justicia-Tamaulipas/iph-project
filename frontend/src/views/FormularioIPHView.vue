@@ -141,6 +141,7 @@
                 :numero="seccionChat.numero"
                 :animar="seccionChat.animar"
                 :completas="estadoSeccionesGuiadas"
+                :avance="avancePersistido.completas"
               />
               <h1 v-else>{{ seccionActiva.titulo }}</h1>
             </div>
@@ -1347,7 +1348,8 @@ onBeforeUnmount(() => {
 
 /* Encabezado con la sección del chat: ocupa el ancho y su aviso queda sobre el chat. */
 .iph-section-heading.con-encabezado-guiado { position: relative; z-index: 3; }
-.con-encabezado-guiado > div { flex: 1 1 auto; min-width: 0; }
+/* align-self: en celular el encabezado va en columna; así ocupa todo el ancho y el avance cabe junto a la línea. */
+.con-encabezado-guiado > div { flex: 1 1 auto; align-self: stretch; min-width: 0; }
 
 .es-dividida .iph-section-content {
   display: flex;
@@ -1479,7 +1481,6 @@ onBeforeUnmount(() => {
 /* Pantallas bajas: se compactan los encabezados para dejar lugar al chat. */
 @media (max-height: 820px) {
   .es-dividida .iph-section-heading p,
-  .es-dividida :deep(.disposicion-guia-avance),
   .es-dividida :deep(.captura-guia-header > div:first-child > span) { display: none; }
   .es-dividida .iph-section-heading { padding-block: 0.25rem; }
   .es-dividida .iph-section-heading h1 { font-size: 0.85rem; }

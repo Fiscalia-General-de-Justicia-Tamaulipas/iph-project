@@ -1,9 +1,5 @@
 <template>
   <div class="disposicion-captura-shell">
-    <p v-if="modoCaptura === 'guiada'" class="disposicion-guia-avance" role="status">
-      Avance: {{ avanceGuiado }} de 5 secciones
-    </p>
-
     <CapturaGuiadaPuestaDisposicion
       v-if="modoCaptura === 'guiada' && estadoPersistenciaGuiadaLista && !cargandoAnexos && !cargandoPolicias && !cargandoConocimiento && !cargandoInspeccion && !cargandoNarracion"
       :iph-id="iphId"
@@ -321,7 +317,6 @@ import {
 } from "./capturaGuiada/NarracionPersistencia";
 import AnexosPantalla from "./AnexosPantalla.vue";
 import CapturaGuiadaPuestaDisposicion from "./CapturaGuiadaPuestaDisposicion.vue";
-import { avanceSecciones } from "./capturaGuiada/EstadoSecciones";
 
 const props = defineProps({
   iphId: { type: [String, Number], required: true },
@@ -507,7 +502,6 @@ const guardadoCompleto = computed(() =>
   Object.values(guardadoPorSeccion.value).every(Boolean),
 );
 // Secciones completas según lo guardado en el backend (no banderas locales).
-const avanceGuiado = computed(() => avanceSecciones(props.estadoSeccionesGuiadas).completas);
 const errorCapturaTotal = computed(() =>
   resultadoGuardadoCapturaGuiada.value
   || [errorGuardado.value, errorPolicias.value, errorConocimiento.value, errorInspeccion.value, errorNarracion.value]
