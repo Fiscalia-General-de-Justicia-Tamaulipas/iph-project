@@ -1,6 +1,7 @@
 <template>
   <div class="encabezado-seccion" :class="{ 'con-animacion': listo, 'con-banner': banner }">
     <h1 class="encabezado-seccion-titulo">{{ titulo }}</h1>
+    <div class="encabezado-seccion-fila">
     <ol class="encabezado-seccion-pasos" aria-label="Secciones del informe">
       <li
         v-for="(nombre, indice) in NOMBRES_SECCION_INFORME"
@@ -14,6 +15,8 @@
         <span class="encabezado-seccion-oculto">Sección {{ indice + 1 }}: {{ nombre }} ({{ textoEstado(indice + 1) }})</span>
       </li>
     </ol>
+    <p class="encabezado-seccion-avance" role="status">Avance: {{ avance }} de 5 secciones</p>
+    </div>
     <p
       v-if="banner"
       :key="banner"
@@ -39,6 +42,8 @@ const props = defineProps({
   numero: { type: Number, required: true },
   animar: { type: Boolean, default: false },
   completas: { type: Object, default: () => ({}) },
+  // Secciones completas (mismo cálculo que antes mostraba el chat).
+  avance: { type: Number, default: 0 },
 });
 
 // Palomita = completa y guardada; actual = en curso; las demás, bloqueadas.
@@ -96,7 +101,28 @@ onBeforeUnmount(() => window.clearTimeout(temporizador));
 .con-animacion .encabezado-seccion-titulo { transition: opacity 300ms ease; }
 .con-banner .encabezado-seccion-titulo { opacity: 0; transition: none; }
 
+/* Línea de 5 segmentos y avance en un renglón; en pantallas muy angostas el avance
+   baja a la siguiente línea en vez de encimarse. */
+.encabezado-seccion-fila {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.25rem 1rem;
+  min-width: 0;
+}
+
+.encabezado-seccion-avance {
+  flex: none;
+  margin: 0;
+  color: #4b4b4b;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.2;
+  white-space: nowrap;
+}
+
 .encabezado-seccion-pasos {
+  flex: 1 1 8rem;
   display: grid;
   grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 0.35rem;
@@ -210,9 +236,9 @@ onBeforeUnmount(() => window.clearTimeout(temporizador));
   white-space: nowrap;
 }
 
-/* Pantallas bajas: título e indicador en un solo renglón. */
+/* Pantallas bajas: menos espacio entre el título y el renglón de la línea con el avance. */
 @media (max-height: 820px) and (min-width: 641px) {
-  .encabezado-seccion { grid-template-columns: auto minmax(6rem, 1fr); align-items: center; gap: 0.75rem; }
+  .encabezado-seccion { gap: 0.2rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {
