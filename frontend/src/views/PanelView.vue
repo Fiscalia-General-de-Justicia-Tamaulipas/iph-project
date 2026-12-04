@@ -2,7 +2,7 @@
   <div class="dashboard">
     <header class="dash-header">
       <div class="dash-brand"><img src="/logos/logo_fgjtam.png" alt="FGJ Tamaulipas" /><span class="brand-divider"></span><div><small>FGJ TAMAULIPAS</small><strong>Informe Policial Homologado</strong></div></div>
-      <div class="dash-account"><span class="account-avatar">{{ iniciales }}</span><div class="account-copy"><strong>{{ nombreUsuario }}</strong><small>{{ adscripcion || puesto || 'Personal autorizado' }}</small></div><button class="logout-button" @click="cerrarSesion" aria-label="Cerrar sesión" title="Cerrar sesión">↪</button></div>
+      <div class="dash-account"><span class="account-avatar">{{ iniciales }}</span><div class="account-copy"><strong :title="nombreUsuario">{{ nombreUsuario }}</strong><small :title="adscripcion || puesto || 'Personal autorizado'">{{ adscripcion || puesto || 'Personal autorizado' }}</small></div><button class="logout-button" @click="cerrarSesion" aria-label="Cerrar sesión" title="Cerrar sesión">↪</button></div>
     </header>
 
     <main class="dash-main">

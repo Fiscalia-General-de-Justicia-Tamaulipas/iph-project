@@ -25,29 +25,6 @@
     </header>
 
     <div class="captura-guia-zona">
-    <div v-if="conSecciones" class="captura-seccion-barra" :class="{ 'con-animacion': efectosListos, 'con-banner': bannerSeccion }">
-      <ol class="captura-seccion-pasos" aria-label="Secciones del informe">
-        <li
-          v-for="(nombre, indice) in NOMBRES_SECCION"
-          :key="nombre"
-          :class="{ 'es-anterior': indice + 1 < numeroSeccion, 'es-actual': indice + 1 === numeroSeccion }"
-          :aria-current="indice + 1 === numeroSeccion ? 'step' : undefined"
-        >
-          <span class="captura-seccion-riel" aria-hidden="true"><i /></span>
-          <span class="captura-seccion-palomita" aria-hidden="true">✓</span>
-          <span class="captura-seccion-oculto">Sección {{ indice + 1 }}: {{ nombre }}</span>
-        </li>
-      </ol>
-      <p class="captura-seccion-titulo">{{ tituloSeccion }}</p>
-      <p
-        v-if="bannerSeccion"
-        :key="bannerSeccion"
-        class="captura-seccion-banner"
-        aria-hidden="true"
-        @animationend.self="bannerSeccion = 0"
-      >{{ tituloSeccion }}</p>
-      <p class="captura-seccion-oculto" aria-live="polite" aria-atomic="true">{{ anuncioSeccion }}</p>
-    </div>
     <div class="captura-guia-chat" ref="chat" tabindex="-1">
       <TransitionGroup name="captura-burbuja" tag="div" class="captura-guia-mensajes">
         <article v-if="bienvenida" key="bienvenida-guiada" class="captura-guia-actual">
@@ -355,6 +332,7 @@ import {
 } from "../views/modulos/capturaGuiada/InspeccionLugarMapa";
 import {
   filtrarPreguntasActivas,
+  indiceActivaDesde,
   obtenerIdSiguienteTrasTransicion,
 } from "../views/modulos/capturaGuiada/NavegacionCapturaGuiada.js";
 
@@ -394,19 +372,9 @@ const emit = defineEmits([
 
 // El contenedor de la vista del IPH puede escuchar el avance para mostrar el PDF en vivo.
 const pdfEnVivo = inject("pdfEnVivo", null);
-const NOMBRES_SECCION = [
-  "Puesta a disposición",
-  "Primer respondiente",
-  "Conocimiento del hecho",
-  "Lugar de la intervención",
-  "Narrativa de los hechos",
-];
-const DURACION_MAXIMA_BANNER_MS = 2600;
+// El encabezado de la vista del IPH muestra la sección actual del chat.
+const seccionCaptura = inject("seccionCaptura", null);
 const efectosListos = ref(false);
-const bannerSeccion = ref(0);
-const anuncioSeccion = ref("");
-let consecutivoBanner = 0;
-let temporizadorBanner;
 const indiceActual = ref(0);
 const modoManual = ref(false);
 const valorCaptura = ref("");
@@ -463,24 +431,20 @@ watch(seccionPdf, (seccion) => {
   if (seccion) pdfEnVivo?.alCambiarSeccion(seccion, efectosListos.value);
 }, { immediate: true });
 
-// Efecto visual al pasar de una sección a otra (4 y 4.2 son la misma). No interviene en los datos.
+// Sección actual para el encabezado (4 y 4.2 son la misma). No interviene en los datos.
 const conSecciones = computed(() => props.preguntas.some((pregunta) => pregunta.guardarSeccionAlContinuar));
 const numeroSeccion = computed(() => parseInt(seccionPdf.value, 10) || 1);
-const tituloSeccion = computed(() =>
-  `SECCIÓN ${numeroSeccion.value} · ${NOMBRES_SECCION[numeroSeccion.value - 1] || ""}`);
-watch(numeroSeccion, (numero) => {
-  if (!efectosListos.value || !conSecciones.value) return;
-  bannerSeccion.value = ++consecutivoBanner;
-  anuncioSeccion.value = `Sección ${numero}: ${NOMBRES_SECCION[numero - 1]}`;
-  window.clearTimeout(temporizadorBanner);
-  temporizadorBanner = window.setTimeout(() => { bannerSeccion.value = 0; }, DURACION_MAXIMA_BANNER_MS);
-});
+watch([numeroSeccion, conSecciones], ([numero, activo]) => {
+  if (activo) seccionCaptura?.reportar(numero, efectosListos.value);
+}, { immediate: true });
 // Se activa después de colocar la pregunta inicial: al cargar no hay efecto.
 onMounted(async () => {
   await nextTick();
   efectosListos.value = true;
 });
-onBeforeUnmount(() => window.clearTimeout(temporizadorBanner));
+onBeforeUnmount(() => {
+  if (conSecciones.value) seccionCaptura?.reportar(0, false);
+});
 const porcentajeProgreso = computed(() => {
   const total = maximoProgreso.value || 1;
   return Math.round((valorProgreso.value / total) * 100);
@@ -1157,7 +1121,8 @@ onMounted(() => {
     if (["SI", "NO"].includes(valor)) respuestasPrecargadas.value.add(id);
   }
   if (!props.inicioPreguntaId) return;
-  const indiceInicial = preguntasActivas.value.findIndex((pregunta) => pregunta.id === props.inicioPreguntaId);
+  // Si la pregunta inicial está oculta (p. ej. sin registros ambiguos), empieza en la siguiente activa.
+  const indiceInicial = indiceActivaDesde(props.preguntas, preguntasActivas.value, props.inicioPreguntaId);
   if (indiceInicial < 0) return;
   const preguntaInicial = preguntasActivas.value[indiceInicial];
   const respuestaInicial = obtenerRespuestaInicial(preguntaInicial);
@@ -1250,133 +1215,6 @@ onMounted(() => {
 }
 
 .captura-guia-zona > .captura-guia-chat { min-height: 0; flex: 1; }
-
-.captura-seccion-barra {
-  position: relative;
-  z-index: 2;
-  flex: none;
-  padding: 0.45rem 1rem;
-  border-bottom: 1px solid #dedede;
-  background: #fff;
-}
-
-.captura-seccion-pasos {
-  display: grid;
-  grid-template-columns: repeat(5, minmax(0, 1fr));
-  gap: 0.35rem;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.captura-seccion-pasos li {
-  position: relative;
-  display: flex;
-  height: 16px;
-  align-items: center;
-}
-
-.captura-seccion-riel {
-  width: 100%;
-  height: 6px;
-  overflow: hidden;
-  border-radius: 999px;
-  background: #dedede;
-}
-
-.captura-seccion-riel i {
-  display: block;
-  height: 100%;
-  background: var(--guinda-chat);
-  transform: scaleX(0);
-  transform-origin: left;
-}
-
-.es-anterior .captura-seccion-riel i,
-.es-actual .captura-seccion-riel i { transform: scaleX(1); }
-
-.captura-seccion-palomita {
-  position: absolute;
-  top: 0;
-  left: calc(50% - 8px);
-  width: 16px;
-  height: 16px;
-  border-radius: 50%;
-  background: var(--guinda-chat);
-  color: #fff;
-  font-size: 0.65rem;
-  font-weight: 800;
-  line-height: 16px;
-  text-align: center;
-  opacity: 0;
-  transform: scale(0.4);
-}
-
-.es-anterior .captura-seccion-palomita { opacity: 1; transform: none; }
-.con-animacion .captura-seccion-riel i { transition: transform 700ms ease-out; }
-.con-animacion .captura-seccion-palomita { transition: opacity 260ms ease, transform 260ms ease; }
-
-.captura-seccion-titulo {
-  overflow: hidden;
-  margin: 0.25rem 0 0;
-  color: var(--guinda-chat);
-  font-size: 0.82rem;
-  font-weight: 800;
-  line-height: 1.3;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.con-animacion .captura-seccion-titulo { transition: opacity 300ms ease; }
-.con-banner .captura-seccion-titulo { opacity: 0; transition: none; }
-
-/* Entra (300 ms), se mantiene (1.5 s) y se acomoda en el encabezado (400 ms). No recibe toques. */
-.captura-seccion-banner {
-  position: absolute;
-  top: 100%;
-  right: 0.75rem;
-  left: 0.75rem;
-  margin: 0.5rem 0 0;
-  padding: 0.85rem 1rem;
-  border-radius: 10px;
-  background: var(--guinda-chat);
-  color: #fff;
-  font-size: 1.05rem;
-  font-weight: 800;
-  line-height: 1.3;
-  box-shadow: 0 6px 18px rgb(0 0 0 / 22%);
-  pointer-events: none;
-  transform-origin: top left;
-  animation: captura-seccion-entrada 2200ms ease both;
-}
-
-@keyframes captura-seccion-entrada {
-  0% { opacity: 0; transform: translateX(-40px); }
-  13.6%, 81.8% { opacity: 1; transform: none; }
-  100% { opacity: 0; transform: translateY(-38px) scale(0.6); }
-}
-
-@keyframes captura-seccion-fundido {
-  0%, 100% { opacity: 0; }
-  13.6%, 81.8% { opacity: 1; }
-}
-
-.captura-seccion-oculto {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  overflow: hidden;
-  margin: 0;
-  clip-path: inset(50%);
-  white-space: nowrap;
-}
-
-/* Pantallas bajas: indicador y título en un solo renglón. */
-@media (max-height: 820px) {
-  .captura-seccion-barra { display: flex; align-items: center; gap: 0.75rem; padding: 0.2rem 0.75rem; }
-  .captura-seccion-pasos { flex: 1 1 40%; gap: 0.25rem; }
-  .captura-seccion-titulo { flex: 0 1 auto; margin: 0; font-size: 0.75rem; }
-}
 
 .captura-guia-mensajes {
   display: grid;
@@ -1776,13 +1614,6 @@ onMounted(() => {
 
 @media (prefers-reduced-motion: reduce) {
   .captura-guia-guardado i { animation: none !important; }
-  /* Solo fundido: la regla general del sitio lo dejaría invisible. */
-  .captura-guia .captura-seccion-banner { animation: captura-seccion-fundido 2200ms linear both !important; }
-  .captura-guia .captura-seccion-titulo { transition: opacity 300ms linear !important; }
-  .captura-guia .captura-seccion-palomita { transform: none; transition: opacity 260ms linear !important; }
-  .captura-guia .captura-seccion-riel i { transform: none; opacity: 0; transition: opacity 300ms linear !important; }
-  .captura-guia .es-anterior .captura-seccion-riel i,
-  .captura-guia .es-actual .captura-seccion-riel i { opacity: 1; }
   .captura-burbuja-enter-active,
   .captura-burbuja-move,
   .captura-guia-progreso i {

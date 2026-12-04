@@ -31,7 +31,14 @@
 <script setup>
 import { computed, ref } from "vue";
 import CapturaGuiadaMotor from "../../components/CapturaGuiadaMotor.vue";
-import { avanceSecciones, inicioSeccionGuiada } from "./capturaGuiada/EstadoSecciones";
+import {
+  avanceSecciones,
+  faltantesSeccion3,
+  faltantesSeccion4,
+  inicioEnSeccion,
+  seccionDePregunta,
+} from "./capturaGuiada/EstadoSecciones";
+import { nombreSeccionInforme } from "./capturaGuiada/SeccionesInforme";
 import { useAuthStore } from "../../store/auth";
 import preguntasSeccion, {
   fechaHoyLocal,
@@ -61,6 +68,8 @@ const props = defineProps({
   mensajeGuardado: { type: String, default: "" },
   guardado: { type: Boolean, default: false },
   iniciarEnAnexos: { type: Boolean, default: false },
+  // Sección (1 a 5) elegida en el menú; null conserva el reanudar habitual.
+  seccionInicio: { type: Number, default: null },
   respuestasAnexos: { type: Object, required: true },
   confirmarCambioAnexo: { type: Function, required: true },
   errorGuardadoExterno: { type: String, default: "" },
@@ -184,17 +193,26 @@ const preguntas = computed(() => [
 ]);
 
 const inicioPreguntaId = computed(() => {
-  return inicioSeccionGuiada(props.estadoSeccionesGuiadas, {
+  return inicioEnSeccion(props.estadoSeccionesGuiadas, {
     1: props.iniciarEnAnexos ? "anexo_a" : "saludo",
     2: preguntasPolicias[0].id,
     3: "como_se_entero",
     4: "ubicacion",
     5: "narrativa",
     completa: "resumen",
-  }, props.borradorChat?.preguntaId);
+  }, preguntas.value, props.seccionInicio, props.borradorChat?.preguntaId);
 });
 const bienvenidaInicial = (() => {
   const avance = avanceSecciones(props.estadoSeccionesGuiadas);
+  // Abierto desde otra sección del menú: se avisa dónde empieza, no dónde se quedó.
+  if (
+    props.seccionInicio
+    && seccionDePregunta(preguntas.value, inicioPreguntaId.value) === props.seccionInicio
+    && props.seccionInicio !== (avance.primeraPendiente || 0)
+    && !(props.borradorChat && inicioPreguntaId.value === props.borradorChat.preguntaId)
+  ) {
+    return `Continuamos en la Sección ${props.seccionInicio}: ${nombreSeccionInforme(props.seccionInicio)}.`;
+  }
   if (props.borradorChat) {
     return `Bienvenido de nuevo. Te quedaste en la Sección ${avance.primeraPendiente || 5}.`;
   }
@@ -467,7 +485,6 @@ const resumenAviso = computed(() => {
   ) {
     avisos.push("Falta indicar cuántos elementos arribaron (de 2 a 999) en el formulario completo.");
   }
-  avisos.push("Estas pestañas no se capturan en la captura guiada: Acta de noticia, Acciones realizadas y Actuaciones. Si hay que llenarlas, complétalas en el formulario completo.");
   if (props.contextoConocimiento.errorCarga) {
     avisos.push(props.contextoConocimiento.errorCarga);
   }
@@ -480,9 +497,6 @@ const resumenAviso = computed(() => {
   return avisos.join(" ");
 });
 const resumenAvisoAcciones = [
-  { etiqueta: "Abrir Acta de noticia", modulo: "acta_noticia" },
-  { etiqueta: "Abrir Acciones realizadas", modulo: "acciones_realizadas" },
-  { etiqueta: "Abrir Actuaciones", modulo: "actuaciones" },
   { etiqueta: "Abrir mapa y georreferenciación", modulo: "inspeccion_lugar" },
 ];
 const resumenAvisoAccion = computed(() => {
@@ -565,19 +579,28 @@ function manejarAccionSecundaria(accion) {
 }
 
 function validarObligatorios() {
-  if (!form.fecha) return "Captura la fecha de puesta a disposición.";
-  if (!form.hora) return "Captura la hora de puesta a disposición.";
-  if (!form.responsable.primer_apellido) return "Captura el primer apellido.";
-  if (!form.responsable.nombres) return "Captura el nombre.";
-  if (!form.responsable.adscripcion) return "Captura la adscripción.";
-  if (!form.responsable.cargo) return "Captura el cargo o grado.";
-  if (!["SI", "NO"].includes(form.responsable.firma)) return "Indica si se firmará la puesta.";
-  return "";
+  const faltan = [
+    [form.fecha, "fecha de puesta a disposición"],
+    [form.hora, "hora de puesta a disposición"],
+    [form.responsable.primer_apellido, "primer apellido"],
+    [form.responsable.nombres, "nombre"],
+    [form.responsable.adscripcion, "adscripción"],
+    [form.responsable.cargo, "cargo o grado"],
+    [["SI", "NO"].includes(form.responsable.firma), "si se firmará la puesta"],
+  ].filter(([valor]) => !valor).map(([, etiqueta]) => etiqueta);
+  return faltan.length ? `Faltan datos obligatorios de la Sección 1: ${faltan.join(", ")}.` : "";
 }
 
 async function guardarSeccion(numero) {
   const validacionSeccion1 = numero === 1 ? validarObligatorios() : "";
   if (validacionSeccion1) return { ok: false, mensaje: validacionSeccion1 };
+  // Misma regla con la que se calcula la palomita: si falta algo, no se guarda ni se avanza.
+  const faltan = numero === 3
+    ? faltantesSeccion3(props.formConocimiento)
+    : numero === 4 ? faltantesSeccion4(props.formInspeccion) : [];
+  if (faltan.length) {
+    return { ok: false, mensaje: `Faltan datos obligatorios de la Sección ${numero}: ${faltan.join(", ")}.` };
+  }
   if (numero === 1 && anexos.some(({ clave }) => ![true, false].includes(props.respuestasAnexos[clave]))) {
     return {
       ok: false,

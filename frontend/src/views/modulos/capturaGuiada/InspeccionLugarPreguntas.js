@@ -61,6 +61,7 @@ const preguntas = [
   },
   {
     id: "municipio",
+    obligatorio: true,
     pregunta: "¿En qué municipio o demarcación territorial?",
     tipo: "texto",
     campoFormulario: "municipio",
@@ -137,6 +138,7 @@ const preguntas = [
   },
   {
     id: "referencias",
+    obligatorio: true,
     pregunta: "Describe las referencias del lugar.",
     tipo: "texto_largo",
     campoFormulario: "referencias",

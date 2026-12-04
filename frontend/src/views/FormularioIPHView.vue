@@ -29,8 +29,11 @@
             'is-active': seccionActiva.id === seccion.id,
             'is-section-two': seccion.id === 'seccion-2',
             'is-section-three': seccion.id === 'seccion-3',
+            'is-bloqueada': Boolean(bloqueoSeccion(seccion)),
           }"
           :aria-current="seccionActiva.id === seccion.id ? 'page' : undefined"
+          :aria-disabled="bloqueoSeccion(seccion) ? 'true' : undefined"
+          :title="bloqueoSeccion(seccion) ? mensajeBloqueo(bloqueoSeccion(seccion)) : undefined"
           :style="{ '--sidebar-order': index }"
           @click="navegarSeccion(seccion)"
         >
@@ -40,7 +43,12 @@
             <small>{{ seccion.subtitulo }}</small>
           </span>
           <span
-            v-if="seccionCompletada(seccion)"
+            v-if="bloqueoSeccion(seccion)"
+            class="iph-nav-candado"
+            aria-hidden="true"
+          >🔒</span>
+          <span
+            v-else-if="seccionCompletada(seccion)"
             class="iph-nav-complete"
             :aria-label="`${seccion.etiqueta} completada`"
             title="Sección guardada"
@@ -124,10 +132,17 @@
           :aria-labelledby="flujoGuiadoActivo && !dosColumnas ? 'iph-tab-chat' : undefined"
         >
           <p v-if="errorEstado" class="test-module-error" role="alert">{{ errorEstado }}</p>
-          <header class="iph-section-heading">
+          <p v-if="avisoBloqueo" class="iph-aviso-bloqueo" role="alert">{{ avisoBloqueo }}</p>
+          <header class="iph-section-heading" :class="{ 'con-encabezado-guiado': encabezadoGuiado }">
             <div>
               <p>Campo obligatorio*</p>
-              <h1>{{ seccionActiva.titulo }}</h1>
+              <EncabezadoSeccionGuiada
+                v-if="encabezadoGuiado"
+                :numero="seccionChat.numero"
+                :animar="seccionChat.animar"
+                :completas="estadoSeccionesGuiadas"
+              />
+              <h1 v-else>{{ seccionActiva.titulo }}</h1>
             </div>
             <span v-if="seccionActiva.pendiente" class="iph-pending-badge">Pendiente de integrar</span>
             <button
@@ -150,13 +165,20 @@
             @change="actualizarCamposVistaPrevia"
             @click="capturarDespuesDeAccion"
           >
+            <SelectorModoCaptura
+              v-if="numeroSeccionRuta"
+              class="iph-selector-modo"
+              :model-value="modoCaptura"
+              @update:model-value="cambiarModoCaptura"
+            />
+
             <nav
-              v-if="seccionActiva.modulos.length > 1 && !modoGuiadoConocimiento"
+              v-if="modulosVisibles.length > 1 && !flujoGuiadoActivo"
               class="iph-module-tabs"
               :aria-label="`Formularios de ${seccionActiva.etiqueta}`"
             >
               <button
-                v-for="moduloItem in seccionActiva.modulos"
+                v-for="moduloItem in modulosVisibles"
                 :key="moduloItem.clave"
                 type="button"
                 :class="{ 'is-active': moduloActivo === moduloItem.clave }"
@@ -168,8 +190,8 @@
 
             <component
               :is="componenteActivo"
-              v-if="componenteActivo && !(moduloActivo === 'puesta_disposicion' && cargandoEstadoGuiado)"
-              :key="`${iphId}-${moduloActivo}`"
+              v-if="componenteActivo && !esperandoAcceso"
+              :key="flujoGuiadoActivo ? `${iphId}-guiada-${claveChat}` : `${iphId}-${moduloActivo}`"
               :iph-id="iphId"
               v-bind="propsFormulario"
               :tipo="moduloActivo"
@@ -177,16 +199,16 @@
               @cancelar="irAlPanel"
               @siguiente="marcarYAvanzar"
               @campos-pdf="actualizarCamposConocimiento"
-              @revisar-formulario="navegarModulo('conocimiento_hecho')"
-              @abrir-modulo="navegarModulo($event)"
+              @revisar-formulario="abrirFormularioCompleto('conocimiento_hecho')"
+              @abrir-modulo="abrirFormularioCompleto($event)"
               @anexos-actualizados="actualizarAnexosVisibles"
-              @revisar-seccion2="navegarModulo('policias')"
+              @revisar-seccion2="abrirFormularioCompleto('policias')"
               @seccion2-guardado="marcarPoliciasCompletado"
               @seccion-guiada-guardada="marcarSeccionGuiada"
               @seccion-guiada-modificada="marcarSeccionGuiadaPendiente"
               @modo-captura="actualizarModoCaptura"
             />
-            <p v-if="moduloActivo === 'puesta_disposicion' && cargandoEstadoGuiado" class="iph-empty-state" role="status">
+            <p v-if="esperandoAcceso" class="iph-empty-state" role="status">
               Consultando el avance guardado del IPH...
             </p>
             <p v-else-if="!componenteActivo" class="iph-empty-state">Selecciona un formulario para continuar.</p>
@@ -307,7 +329,6 @@ import api from "../store/api";
 import { useAuthStore } from "../store/auth";
 
 import ConocimientoHechoForm from "./modulos/ConocimientoHechoForm.vue";
-import CapturaGuiadaConocimientoHecho from "./modulos/CapturaGuiadaConocimientoHecho.vue";
 import ActaNoticiaForm from "./modulos/ActaNoticiaForm.vue";
 import AccionesRealizadasForm from "./modulos/AccionesRealizadasForm.vue";
 import DenuncianteForm from "./modulos/DenuncianteForm.vue";
@@ -327,11 +348,16 @@ import ActuacionesForm from "./modulos/ActuacionesForm.vue";
 import PuestaDisposicionForm from "./modulos/PuestaDisposicionForm.vue";
 import DictadoVoz from "../components/DictadoVoz.vue";
 import VisorPdfCaptura from "../components/VisorPdfCaptura.vue";
+import EncabezadoSeccionGuiada from "../components/EncabezadoSeccionGuiada.vue";
+import SelectorModoCaptura from "../components/SelectorModoCaptura.vue";
+import { guardarModoCaptura, leerModoCaptura } from "./modulos/capturaGuiada/ModoCaptura";
+import { nombreSeccionInforme } from "./modulos/capturaGuiada/SeccionesInforme";
 import {
   camposConocimientoParaPdf,
   cargarConocimiento,
 } from "./modulos/capturaGuiada/ConocimientoHechoPersistencia";
 import { avanceSecciones, cargarEstadoSecciones } from "./modulos/capturaGuiada/EstadoPersistencia";
+import { accesoPantalla, seccionHabilitada } from "./modulos/capturaGuiada/EstadoSecciones";
 
 const props = defineProps({
   id: { type: [String, Number], required: true },
@@ -376,7 +402,8 @@ const anexosEntregados = ref({});
 const modulosCompletados = ref(new Set());
 const estadoSeccionesGuiadas = ref({ 1: false, 2: false, 3: false, 4: false, 5: false });
 const cargandoEstadoGuiado = ref(true);
-const capturaGuiadaActiva = ref(true);
+// Modo elegido en el selector compartido; se conserva al cambiar de sección.
+const modoCaptura = ref(leerModoCaptura());
 const mostrarConfirmacionSalida = ref(false);
 let resolverSalidaPendiente = null;
 let permitirNavegacionConfirmada = false;
@@ -414,7 +441,7 @@ const secciones = [
   {
     id: "seccion-1",
     etiqueta: "SECCIÓN 1",
-    subtitulo: "Puesta a disposición",
+    subtitulo: nombreSeccionInforme(1),
     titulo: "SECCIÓN 1. PUESTA A DISPOSICIÓN",
     pendiente: false,
     modulos: [{ clave: "puesta_disposicion", titulo: "Puesta a disposición" }],
@@ -422,7 +449,7 @@ const secciones = [
   {
     id: "seccion-2",
     etiqueta: "SECCIÓN 2",
-    subtitulo: "Primer respondiente",
+    subtitulo: nombreSeccionInforme(2),
     titulo: "SECCIÓN 2. PRIMER RESPONDIENTE",
     pendiente: false,
     modulos: [{ clave: "policias", titulo: "Datos del primer respondiente" }],
@@ -430,20 +457,21 @@ const secciones = [
   {
     id: "seccion-3",
     etiqueta: "SECCIÓN 3",
-    subtitulo: "Conocimiento del hecho",
+    subtitulo: nombreSeccionInforme(3),
     titulo: "SECCIÓN 3. CONOCIMIENTO DEL HECHO Y SEGUIMIENTO DE LA ACTUACIÓN DE LA AUTORIDAD",
     pendiente: false,
     modulos: [
       { clave: "conocimiento_hecho", titulo: "Conocimiento de hecho" },
-      { clave: "acta_noticia", titulo: "Acta de noticia" },
-      { clave: "acciones_realizadas", titulo: "Acciones realizadas" },
-      { clave: "actuaciones", titulo: "Actuaciones" },
+      // Ocultas en la interfaz: no alimentan el PDF. Sus rutas y datos siguen disponibles.
+      { clave: "acta_noticia", titulo: "Acta de noticia", oculto: true },
+      { clave: "acciones_realizadas", titulo: "Acciones realizadas", oculto: true },
+      { clave: "actuaciones", titulo: "Actuaciones", oculto: true },
     ],
   },
   {
     id: "seccion-4",
     etiqueta: "SECCIÓN 4",
-    subtitulo: "Lugar de la intervención",
+    subtitulo: nombreSeccionInforme(4),
     titulo: "SECCIÓN 4. LUGAR DE LA INTERVENCIÓN",
     pendiente: false,
     modulos: [
@@ -453,7 +481,7 @@ const secciones = [
   {
     id: "seccion-5",
     etiqueta: "SECCIÓN 5",
-    subtitulo: "Narrativa de los hechos",
+    subtitulo: nombreSeccionInforme(5),
     titulo: "SECCIÓN 5. NARRATIVA DE LOS HECHOS",
     pendiente: false,
     modulos: [{ clave: "narracion_primer_respondiente", titulo: "Narrativa y delitos" }],
@@ -548,25 +576,88 @@ const moduloActivo = computed(() => {
   return seccionActiva.value.modulos[0]?.clave || null;
 });
 
-const modoGuiadoConocimiento = computed(() =>
-  moduloActivo.value === "conocimiento_hecho"
-  && router.currentRoute.value.query.modo === "guiado",
-);
-const flujoGuiadoActivo = computed(() =>
-  moduloActivo.value === "puesta_disposicion" && capturaGuiadaActiva.value
-    || modoGuiadoConocimiento.value,
-);
+const modulosVisibles = computed(() => seccionActiva.value.modulos.filter((item) => !item.oculto));
+// Sección 1 a 5 en la que está el usuario según el menú; null en anexos, bitácora y personas.
+const numeroSeccionRuta = computed(() => Number(seccionActiva.value.id.match(/^seccion-([1-5])$/)?.[1]) || null);
+// En modo guiado, cualquiera de las cinco secciones abre el chat completo en esa sección.
+const flujoGuiadoActivo = computed(() => Boolean(numeroSeccionRuta.value) && modoCaptura.value === "guiada");
+
+// ---------------------------------------------------------------------------
+// Acceso secuencial: la Sección N solo se abre con las Secciones 1 a N-1 completas
+// (calculadas con lo guardado en el backend). Anexos y personas, tras la Sección 1.
+// La bitácora queda fuera de la regla.
+// ---------------------------------------------------------------------------
+function reglaDeAcceso(seccion) {
+  const numero = Number(seccion.id.match(/^seccion-([1-5])$/)?.[1]) || null;
+  if (numero) return { seccion: numero };
+  if (/^anexo-/.test(seccion.id) || seccion.id === "personas-relacionadas") return { requiereSeccion1: true };
+  return {};
+}
+const reglaActual = computed(() => reglaDeAcceso(seccionActiva.value));
+const accesoActual = computed(() => accesoPantalla(estadoSeccionesGuiadas.value, reglaActual.value));
+const dependeDelAvance = computed(() => Boolean(reglaActual.value.seccion || reglaActual.value.requiereSeccion1));
+// No se dibuja una pantalla protegida hasta conocer el avance, ni si está bloqueada.
+// Al abrir el IPH desde el panel (sin sección en la URL) se va a la primera sección incompleta.
+const seccionAlAbrir = computed(() => {
+  if (props.modulo || cargandoEstadoGuiado.value) return null;
+  const pendiente = avanceSecciones(estadoSeccionesGuiadas.value).primeraPendiente;
+  return pendiente && pendiente > 1 ? pendiente : null;
+});
+const esperandoAcceso = computed(() => dependeDelAvance.value
+  && (cargandoEstadoGuiado.value || !accesoActual.value.permitido || Boolean(seccionAlAbrir.value)));
+const avisoBloqueo = ref("");
+
+function mensajeBloqueo(requiere) {
+  return `Completa la Sección ${requiere} para continuar.`;
+}
+
+function bloqueoSeccion(seccion) {
+  return accesoPantalla(estadoSeccionesGuiadas.value, reglaDeAcceso(seccion)).requiere;
+}
+
+function moduloDeSeccion(numero) {
+  return secciones.find((seccion) => seccion.id === `seccion-${numero}`)?.modulos[0]?.clave || "puesta_disposicion";
+}
+
+// Entrada por URL a una pantalla bloqueada: se lleva a la primera sección incompleta.
+watch([accesoActual, cargandoEstadoGuiado, seccionAlAbrir], () => {
+  if (cargandoEstadoGuiado.value) return;
+  if (seccionAlAbrir.value) {
+    router.replace({ name: "formulario-iph", params: { id: iphId.value, modulo: moduloDeSeccion(seccionAlAbrir.value) }, query: router.currentRoute.value.query });
+    return;
+  }
+  if (accesoActual.value.permitido) return;
+  const requiere = accesoActual.value.requiere;
+  avisoBloqueo.value = mensajeBloqueo(requiere);
+  router.replace({ name: "formulario-iph", params: { id: iphId.value, modulo: moduloDeSeccion(requiere) } });
+}, { immediate: true });
 
 const componenteActivo = computed(() => {
-  if (modoGuiadoConocimiento.value) return CapturaGuiadaConocimientoHecho;
+  if (flujoGuiadoActivo.value) return PuestaDisposicionForm;
   return componentesPorModulo[moduloActivo.value] || null;
 });
-const propsFormulario = computed(() => moduloActivo.value === "puesta_disposicion"
-  ? { iph: iph.value, estadoSeccionesGuiadas: estadoSeccionesGuiadas.value }
-  : {});
-watch(moduloActivo, (modulo) => {
-  if (modulo === "puesta_disposicion") capturaGuiadaActiva.value = true;
+const propsFormulario = computed(() => {
+  if (componenteActivo.value === PuestaDisposicionForm) {
+    return {
+      iph: iph.value,
+      estadoSeccionesGuiadas: estadoSeccionesGuiadas.value,
+      modo: flujoGuiadoActivo.value ? "guiada" : "completa",
+      // Al abrir el IPH sin sección (desde el panel) se conserva el reanudar habitual.
+      seccionInicio: props.modulo ? numeroSeccionRuta.value : null,
+    };
+  }
+  if (componenteActivo.value === PoliciasForm) return { ocultarSelectorModo: true };
+  return {};
 });
+
+function cambiarModoCaptura(modo) {
+  modoCaptura.value = modo === "completa" ? "completa" : "guiada";
+}
+watch(modoCaptura, (modo) => guardarModoCaptura(modo));
+// Compatibilidad con enlaces anteriores a la Sección 3 guiada (?modo=guiado).
+watch(() => router.currentRoute.value.query.modo, (modo) => {
+  if (modo === "guiado") cambiarModoCaptura("guiada");
+}, { immediate: true });
 
 // ---------------------------------------------------------------------------
 // Captura guiada: chat y PDF en vivo. Solo presentación; no guarda datos del IPH.
@@ -692,9 +783,6 @@ function actualizarDistribucion() {
 function camposDelChat() {
   const datos = flujoGuiadoActivo.value ? datosDelChat?.() : null;
   if (!datos) return {};
-  if (moduloActivo.value === "conocimiento_hecho") {
-    return { conocimiento_hecho: camposConocimientoParaPdf(datos) };
-  }
   const texto = (valor) => (valor === true ? "SI" : valor === false ? "NO" : String(valor ?? "").trim());
   const campos = (pares) => pares
     .map(([label, valor]) => ({ label, value: texto(valor) }))
@@ -732,11 +820,40 @@ function camposDelChat() {
   };
 }
 
+// Sección actual del chat guiado (0 = el chat no la informa).
+const seccionChat = ref({ numero: 0, animar: false });
+// El chat se vuelve a montar (y se posiciona) cuando el usuario cambia de sección;
+// no cuando la URL solo sigue al chat que avanzó por sí mismo.
+const claveChat = ref(0);
+let moduloSeguidoPorChat = null;
+watch(() => props.modulo, (modulo) => {
+  if (modulo && modulo === moduloSeguidoPorChat) {
+    moduloSeguidoPorChat = null;
+    return;
+  }
+  claveChat.value += 1;
+});
+// En modo guiado, la URL y el menú siguen al chat cuando entra a una sección ya habilitada.
+// Solo con avance real del usuario (animar): no mientras el chat se coloca al abrir.
+watch(() => [seccionChat.value.numero, estadoSeccionesGuiadas.value, flujoGuiadoActivo.value], () => {
+  const numero = seccionChat.value.numero;
+  if (!flujoGuiadoActivo.value || !seccionChat.value.animar) return;
+  if (!numero || numero === numeroSeccionRuta.value) return;
+  if (!seccionHabilitada(estadoSeccionesGuiadas.value, numero)) return;
+  moduloSeguidoPorChat = moduloDeSeccion(numero);
+  router.replace({ name: "formulario-iph", params: { id: iphId.value, modulo: moduloSeguidoPorChat } });
+});
+const encabezadoGuiado = computed(() => flujoGuiadoActivo.value && seccionChat.value.numero > 0);
+provide("seccionCaptura", {
+  reportar(numero, animar = false) {
+    seccionChat.value = { numero, animar };
+  },
+});
+
 provide("pdfEnVivo", {
   alCambiarSeccion(seccion, animar = false) {
     if (!flujoGuiadoActivo.value) return;
-    const numero = moduloActivo.value === "conocimiento_hecho" ? "3" : seccion;
-    destinoPdf.value = { pagina: PAGINA_POR_SECCION[numero] || 1, animar };
+    destinoPdf.value = { pagina: PAGINA_POR_SECCION[seccion] || 1, animar };
   },
   alResponder(leerDatos) {
     if (!flujoGuiadoActivo.value) return;
@@ -769,6 +886,12 @@ const mensajeConfirmacionSalida = computed(() => {
 });
 
 function navegarSeccion(seccion) {
+  const requiere = bloqueoSeccion(seccion);
+  if (requiere) {
+    avisoBloqueo.value = mensajeBloqueo(requiere);
+    return;
+  }
+  avisoBloqueo.value = "";
   const destino = seccion.modulos[0]?.clave || seccion.id;
   router.push({ name: "formulario-iph", params: { id: iphId.value, modulo: destino } });
 }
@@ -782,46 +905,36 @@ function avanzarSeccion() {
 
 function seccionCompletada(seccion) {
   const numero = Number(seccion.id.match(/^seccion-([1-5])$/)?.[1]);
-  if (numero && estadoSeccionesGuiadas.value[numero] === true) return true;
+  if (numero) return estadoSeccionesGuiadas.value[numero] === true;
   return seccion.modulos.length > 0 &&
     seccion.modulos.every((item) => modulosCompletados.value.has(item.clave));
 }
 
-function marcarSeccionGuiada(numero) {
-  const moduloPorSeccion = {
-    1: "puesta_disposicion",
-    2: "policias",
-    3: "conocimiento_hecho",
-    4: "inspeccion_lugar",
-    5: "narracion_primer_respondiente",
-  };
-  if (!moduloPorSeccion[numero]) return;
-  estadoSeccionesGuiadas.value = { ...estadoSeccionesGuiadas.value, [numero]: true };
-  modulosCompletados.value = new Set(modulosCompletados.value).add(moduloPorSeccion[numero]);
+// Tras guardar (o modificar) una sección en el chat, el avance se vuelve a leer del backend:
+// la palomita solo aparece si lo guardado cumple los obligatorios.
+async function marcarSeccionGuiada() {
+  await cargarEstadoGuiado(iphId.value, { silencioso: true });
   if (flujoGuiadoActivo.value) programarVistaPrevia(0);
 }
 
-function marcarSeccionGuiadaPendiente(numero) {
-  const moduloPorSeccion = {
-    1: "puesta_disposicion",
-    2: "policias",
-    3: "conocimiento_hecho",
-    4: "inspeccion_lugar",
-    5: "narracion_primer_respondiente",
-  };
-  if (!moduloPorSeccion[numero]) return;
-  estadoSeccionesGuiadas.value = { ...estadoSeccionesGuiadas.value, [numero]: false };
-  const modulos = new Set(modulosCompletados.value);
-  modulos.delete(moduloPorSeccion[numero]);
-  modulosCompletados.value = modulos;
+function marcarSeccionGuiadaPendiente() {
+  cargarEstadoGuiado(iphId.value, { silencioso: true });
 }
 
+// El formulario de la Sección 1 también cambia de modo (p. ej. "Revisar formulario").
 function actualizarModoCaptura(modo) {
-  capturaGuiadaActiva.value = modo === "guiada";
+  if (numeroSeccionRuta.value) cambiarModoCaptura(modo);
 }
 
-async function cargarEstadoGuiado(id = iphId.value) {
-  cargandoEstadoGuiado.value = true;
+// Los accesos del chat a un formulario abren su versión clásica.
+function abrirFormularioCompleto(clave) {
+  cambiarModoCaptura("completa");
+  navegarModulo(clave);
+}
+
+// silencioso: relee sin ocultar la pantalla (no interrumpe el chat en curso).
+async function cargarEstadoGuiado(id = iphId.value, { silencioso = false } = {}) {
+  if (!silencioso) cargandoEstadoGuiado.value = true;
   try {
     const resultado = await cargarEstadoSecciones(id);
     if (String(id) !== String(iphId.value)) return;
@@ -841,11 +954,12 @@ async function cargarEstadoGuiado(id = iphId.value) {
     modulosCompletados.value = completados;
   } catch (error) {
     console.error("No se pudo reconstruir el avance persistido del IPH:", error);
-    if (String(id) === String(iphId.value)) {
+    // Sin confirmar el avance, solo se habilita la Sección 1.
+    if (String(id) === String(iphId.value) && !silencioso) {
       estadoSeccionesGuiadas.value = { 1: false, 2: false, 3: false, 4: false, 5: false };
     }
   } finally {
-    if (String(id) === String(iphId.value)) cargandoEstadoGuiado.value = false;
+    if (String(id) === String(iphId.value) && !silencioso) cargandoEstadoGuiado.value = false;
   }
 }
 
@@ -854,34 +968,35 @@ function marcarModuloCompletado() {
     modulosCompletados.value = new Set(modulosCompletados.value).add(moduloActivo.value);
   }
   recargarEstado();
+  cargarEstadoGuiado(iphId.value, { silencioso: true });
   programarVistaPrevia();
 }
 
 function marcarPoliciasCompletado() {
   modulosCompletados.value = new Set(modulosCompletados.value).add("policias");
   recargarEstado();
+  cargarEstadoGuiado(iphId.value, { silencioso: true });
   programarVistaPrevia();
 }
 
-function marcarYAvanzar({ modoCaptura } = {}) {
+async function marcarYAvanzar() {
   if (moduloActivo.value) {
     modulosCompletados.value = new Set(modulosCompletados.value).add(moduloActivo.value);
   }
-  if (
-    ["policias", "puesta_disposicion"].includes(moduloActivo.value)
-    && modoCaptura === "guiada"
-  ) {
-    router.push({
-      name: "formulario-iph",
-      params: { id: iphId.value, modulo: "conocimiento_hecho" },
-      query: { modo: "guiado" },
-    });
+  // Se relee el avance antes de avanzar: si lo guardado no completa la sección,
+  // la siguiente sigue bloqueada y se muestra qué completar.
+  await cargarEstadoGuiado(iphId.value, { silencioso: true });
+  const siguiente = seccionesVisibles.value[seccionesVisibles.value.findIndex((seccion) => seccion.id === seccionActiva.value.id) + 1];
+  if (siguiente && bloqueoSeccion(siguiente)) {
+    avisoBloqueo.value = mensajeBloqueo(bloqueoSeccion(siguiente));
     return;
   }
+  // El modo elegido se conserva; la siguiente sección se abre en ese mismo modo.
   avanzarSeccion();
 }
 
 function navegarModulo(clave) {
+  avisoBloqueo.value = "";
   router.push({ name: "formulario-iph", params: { id: iphId.value, modulo: clave } });
 }
 
@@ -931,7 +1046,8 @@ onBeforeRouteLeave(async () => {
 });
 
 onBeforeRouteUpdate(async (to, from) => {
-  if (String(to.params.id) === String(from.params.id) && to.params.modulo === from.params.modulo) return true;
+  // Moverse entre secciones del mismo IPH no es salir: el avance del chat se conserva.
+  if (String(to.params.id) === String(from.params.id)) return true;
   if (!flujoGuiadoActivo.value) return true;
   return confirmarSalida();
 });
@@ -947,7 +1063,6 @@ function leerCamposActuales() {
   const contenedor = document.querySelector(".iph-section-content");
   if (!contenedor || !moduloActivo.value) return;
   if (contenedor.querySelector(".captura-guia")) {
-    if (moduloActivo.value === "conocimiento_hecho") return;
     const camposGuardados = { ...camposPorModulo.value };
     delete camposGuardados[moduloActivo.value];
     camposPorModulo.value = camposGuardados;
@@ -1230,6 +1345,10 @@ onBeforeUnmount(() => {
 
 .es-dividida .iph-section-heading { min-height: 0; flex: none; padding: 0.45rem 0.85rem; }
 
+/* Encabezado con la sección del chat: ocupa el ancho y su aviso queda sobre el chat. */
+.iph-section-heading.con-encabezado-guiado { position: relative; z-index: 3; }
+.con-encabezado-guiado > div { flex: 1 1 auto; min-width: 0; }
+
 .es-dividida .iph-section-content {
   display: flex;
   min-height: 0;
@@ -1248,6 +1367,23 @@ onBeforeUnmount(() => {
 }
 
 .es-dividida :deep(.disposicion-captura-shell) > :not(.captura-guia) { flex: none; margin: 0; }
+
+/* Secciones aún no habilitadas: atenuadas, con candado; el clic solo muestra el aviso. */
+.iph-nav-item.is-bloqueada { cursor: not-allowed; opacity: 0.55; }
+.iph-nav-candado { margin-left: auto; font-size: 0.75rem; filter: grayscale(1); }
+.iph-aviso-bloqueo {
+  flex: none;
+  margin: 0;
+  padding: 0.6rem 0.85rem;
+  border-bottom: 1px solid #e3c7d3;
+  background: #fbf1f5;
+  color: #6b1d3f;
+  font-size: 0.85rem;
+  font-weight: 700;
+}
+
+/* Selector compartido de modo: mismo espacio que tenía dentro del formulario de la Sección 1. */
+.iph-selector-modo { flex: none; margin-bottom: 0.65rem; }
 
 .es-dividida :deep(.captura-guia) {
   min-height: 0;

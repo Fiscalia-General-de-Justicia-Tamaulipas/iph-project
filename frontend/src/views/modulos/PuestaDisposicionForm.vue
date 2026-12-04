@@ -1,24 +1,5 @@
 <template>
   <div class="disposicion-captura-shell">
-    <nav class="disposicion-modo-switch" aria-label="Modo de captura">
-      <button
-        type="button"
-        :class="{ 'is-active': modoCaptura === 'guiada' }"
-        :aria-pressed="modoCaptura === 'guiada'"
-        @click="modoCaptura = 'guiada'"
-      >
-        Captura guiada
-      </button>
-      <button
-        type="button"
-        :class="{ 'is-active': modoCaptura === 'completa' }"
-        :aria-pressed="modoCaptura === 'completa'"
-        @click="modoCaptura = 'completa'"
-      >
-        Formulario completo
-      </button>
-    </nav>
-
     <p v-if="modoCaptura === 'guiada'" class="disposicion-guia-avance" role="status">
       Avance: {{ avanceGuiado }} de 5 secciones
     </p>
@@ -27,6 +8,7 @@
       v-if="modoCaptura === 'guiada' && estadoPersistenciaGuiadaLista && !cargandoAnexos && !cargandoPolicias && !cargandoConocimiento && !cargandoInspeccion && !cargandoNarracion"
       :iph-id="iphId"
       :iph="iph"
+      :seccion-inicio="seccionInicio"
       :form="form"
       :form-policias="formPolicias"
       :form-conocimiento="formConocimiento"
@@ -339,11 +321,16 @@ import {
 } from "./capturaGuiada/NarracionPersistencia";
 import AnexosPantalla from "./AnexosPantalla.vue";
 import CapturaGuiadaPuestaDisposicion from "./CapturaGuiadaPuestaDisposicion.vue";
+import { avanceSecciones } from "./capturaGuiada/EstadoSecciones";
 
 const props = defineProps({
   iphId: { type: [String, Number], required: true },
   iph: { type: Object, default: null },
   estadoSeccionesGuiadas: { type: Object, default: () => ({}) },
+  // El selector de modo vive en la vista del IPH; aquí solo se refleja el modo elegido.
+  modo: { type: String, default: "guiada" },
+  // Sección (1 a 5) donde debe posicionarse el chat; null conserva el reanudar habitual.
+  seccionInicio: { type: Number, default: null },
 });
 const emit = defineEmits([
   "guardado",
@@ -357,7 +344,8 @@ const emit = defineEmits([
   "modo-captura",
 ]);
 const auth = useAuthStore();
-const modoCaptura = ref("guiada");
+const modoCaptura = ref(props.modo === "completa" ? "completa" : "guiada");
+watch(() => props.modo, (modo) => { modoCaptura.value = modo === "completa" ? "completa" : "guiada"; });
 watch(modoCaptura, (modo) => emit("modo-captura", modo), { immediate: true });
 const iniciarEnAnexos = ref(false);
 const PANTALLA_LEGACY_ANEXOS_HABILITADA = false;
@@ -518,7 +506,8 @@ const erroresCargaSecciones = computed(() => ({
 const guardadoCompleto = computed(() =>
   Object.values(guardadoPorSeccion.value).every(Boolean),
 );
-const avanceGuiado = computed(() => Object.values(guardadoPorSeccion.value).filter(Boolean).length);
+// Secciones completas según lo guardado en el backend (no banderas locales).
+const avanceGuiado = computed(() => avanceSecciones(props.estadoSeccionesGuiadas).completas);
 const errorCapturaTotal = computed(() =>
   resultadoGuardadoCapturaGuiada.value
   || [errorGuardado.value, errorPolicias.value, errorConocimiento.value, errorInspeccion.value, errorNarracion.value]
@@ -1147,6 +1136,8 @@ function guardarCheckpointChat(checkpoint) {
   try {
     localStorage.setItem(claveBorradorChat(), JSON.stringify({
       iphId: String(props.iphId),
+      // El folio distingue IPH que reutilizan el mismo id (p. ej. tras recrear la base).
+      folio: folioActual(),
       seccion,
       preguntaId: checkpoint.preguntaId,
       respuestas: checkpoint.respuestas || {},
@@ -1157,6 +1148,10 @@ function guardarCheckpointChat(checkpoint) {
   }
 }
 
+function folioActual() {
+  return String(props.iph?.folio_interno || props.iph?.IPH || "");
+}
+
 function restaurarBorradorChat() {
   borradorChat.value = null;
   try {
@@ -1164,7 +1159,13 @@ function restaurarBorradorChat() {
     if (!guardado) return;
     const borrador = JSON.parse(guardado);
     const pendiente = primeraSeccionPendienteLocal();
-    if (String(borrador.iphId) !== String(props.iphId) || borrador.seccion !== pendiente) return;
+    // Un borrador de otro IPH (id distinto, o mismo id con otro folio, o sin folio) se descarta.
+    const folio = folioActual();
+    if (String(borrador.iphId) !== String(props.iphId) || (folio && borrador.folio !== folio)) {
+      eliminarBorradorChat();
+      return;
+    }
+    if (borrador.seccion !== pendiente) return;
     const datos = borrador.datos || {};
     if (pendiente === 1 && datos.puesta_disposicion) {
       form.value = {
@@ -1444,33 +1445,6 @@ onMounted(cargarBorrador);
 .disposicion-captura-shell {
   display: grid;
   gap: 0.65rem;
-}
-
-.disposicion-modo-switch {
-  display: inline-grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  width: min(420px, 100%);
-  padding: 3px;
-  border: 1px solid #d2d2d2;
-  border-radius: 9px;
-  background: #ededed;
-}
-
-.disposicion-modo-switch button {
-  min-height: 44px;
-  padding: 0.55rem 0.8rem;
-  border: 0;
-  border-radius: 7px;
-  background: transparent;
-  color: #555;
-  font-size: 0.76rem;
-  font-weight: 800;
-}
-
-.disposicion-modo-switch button.is-active {
-  background: #6b1d3f;
-  color: #fff;
-  box-shadow: 0 2px 8px rgba(107, 29, 63, 0.18);
 }
 
 .disposicion-annex-progress-wrap {

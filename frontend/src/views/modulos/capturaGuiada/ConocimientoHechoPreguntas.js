@@ -61,6 +61,7 @@ const preguntas = [
   },
   {
     id: "numero_911",
+    obligatorio: true,
     pregunta: "¿Cuál es el número del 911?",
     tipo: "texto",
     campoFormulario: "numero_911",
@@ -69,6 +70,7 @@ const preguntas = [
   },
   {
     id: "fecha_conocimiento",
+    obligatorio: true,
     pregunta: preguntaFecha,
     tipo: "fecha",
     campoFormulario: "fecha_conocimiento",
@@ -76,6 +78,7 @@ const preguntas = [
   },
   {
     id: "hora_conocimiento",
+    obligatorio: true,
     pregunta: preguntaHora,
     tipo: "hora",
     campoFormulario: "hora_conocimiento",
@@ -96,6 +99,7 @@ const preguntas = [
   },
   {
     id: "fecha_arribo",
+    obligatorio: true,
     pregunta: "¿Cuál fue la fecha de arribo al lugar?",
     tipo: "fecha",
     campoFormulario: "fecha_arribo",
@@ -105,6 +109,7 @@ const preguntas = [
   },
   {
     id: "hora_arribo",
+    obligatorio: true,
     pregunta: "¿A qué hora llegó al lugar? (24 horas)",
     tipo: "hora",
     campoFormulario: "hora_arribo",

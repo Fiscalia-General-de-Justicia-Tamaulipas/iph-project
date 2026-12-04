@@ -1,5 +1,5 @@
 <template>
-  <div class="primer-respondiente-modo" role="group" aria-label="Modo de captura">
+  <div v-if="!ocultarSelectorModo" class="primer-respondiente-modo" role="group" aria-label="Modo de captura">
     <button
       type="button"
       :aria-pressed="!capturaGuiada"
@@ -216,7 +216,11 @@ import {
   validarFormularioPolicias,
 } from "./capturaGuiada/PoliciasPersistencia";
 
-const props = defineProps({ iphId: { type: [String, Number], required: true } });
+const props = defineProps({
+  iphId: { type: [String, Number], required: true },
+  // La vista del IPH ya muestra el selector compartido; este queda oculto ahí.
+  ocultarSelectorModo: { type: Boolean, default: false },
+});
 const emit = defineEmits(["guardado", "cancelar", "siguiente"]);
 const auth = useAuthStore();
 const lista = ref([]);
