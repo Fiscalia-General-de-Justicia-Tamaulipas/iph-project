@@ -2954,3 +2954,93 @@ button.iph-boton-accion:not(.iph-primary-button):hover:not(:disabled) { backgrou
 @media (min-width: 761px) {
   .iph-workspace .iph-reference-card { grid-template-columns: minmax(max-content, .6fr) minmax(11rem, 1fr) auto; }
 }
+
+/* Folio y número de referencia: etiqueta y valor en un solo renglón. */
+.iph-workspace .iph-reference-card > div:not(.iph-reference-actions) {
+  flex-flow: row wrap;
+  align-items: baseline;
+  column-gap: 0.6rem;
+  row-gap: 0.1rem;
+  line-height: 1.2;
+}
+
+.iph-workspace .iph-reference-card .iph-reference-label {
+  color: #6b6b6b;
+  font-size: 0.8rem;
+  font-weight: 400;
+  white-space: nowrap;
+}
+
+.iph-workspace .iph-reference-card > div > strong {
+  overflow-wrap: normal;
+  white-space: nowrap;
+  color: #292929;
+  font-size: 0.95rem;
+  font-weight: 700;
+}
+
+/* Cuando el espacio no alcanza, el valor baja de renglón en vez de empujar los botones. */
+@media (min-width: 761px) {
+  .iph-workspace .iph-reference-card { grid-template-columns: minmax(min-content, .6fr) minmax(min-content, 1fr) auto; }
+}
+
+/* Celular: cada dato en su propio renglón, completo. */
+@media (max-width: 640px) {
+  .iph-workspace .iph-reference-card { grid-template-columns: minmax(0, 1fr); row-gap: 0.45rem; }
+}
+
+/* Barra superior del escritorio y migajas: solo tamaños y legibilidad. */
+.dashboard .dash-header { gap: 1rem; }
+.dashboard .dash-brand { min-width: 0; gap: clamp(0.6rem, 1.2vw, 0.95rem); }
+.dashboard .dash-brand > div { min-width: 0; }
+.dashboard .dash-brand img { width: auto; height: clamp(2.5rem, 2.2rem + 0.5vw, 2.75rem); flex: none; }
+.dashboard .brand-divider { flex: none; height: 2.4rem; }
+.dashboard .dash-brand small {
+  margin-bottom: 0.2rem;
+  color: #5f6c67;
+  font-size: clamp(0.75rem, 0.7rem + 0.15vw, 0.8125rem);
+  letter-spacing: 0.08em;
+}
+.dashboard .dash-brand strong,
+.dashboard .account-copy strong,
+.dashboard .account-copy small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dashboard .dash-brand strong { font-size: clamp(1rem, 0.95rem + 0.15vw, 1.0625rem); font-weight: 700; }
+.dashboard .dash-account { flex: 0 1 auto; min-width: 0; gap: 0.7rem; }
+.dashboard .account-copy { min-width: 0; }
+.dashboard .account-copy strong { max-width: clamp(12rem, 26vw, 22rem); font-size: clamp(0.875rem, 0.84rem + 0.1vw, 0.9375rem); font-weight: 700; }
+.dashboard .account-copy small {
+  max-width: clamp(12rem, 26vw, 22rem);
+  margin-top: 0.15rem;
+  color: #5f6c67;
+  font-size: clamp(0.75rem, 0.72rem + 0.1vw, 0.8125rem);
+}
+.dashboard .account-avatar { width: 2.5rem; height: 2.5rem; flex: none; font-size: 0.8125rem; }
+/* 40 px visibles y 44 px de área táctil. */
+.dashboard .logout-button { position: relative; width: 2.5rem; height: 2.5rem; flex: none; font-size: 1.2rem; }
+.dashboard .logout-button::after { position: absolute; inset: -2px; content: ""; }
+.dashboard .breadcrumb {
+  color: #5f6c67;
+  font-size: clamp(0.75rem, 0.72rem + 0.1vw, 0.8125rem);
+  letter-spacing: 0.06em;
+}
+
+@media (max-width: 640px) {
+  .dashboard .dash-header { gap: 0.5rem; }
+  .dashboard .dash-brand { gap: 0.55rem; }
+  .dashboard .dash-brand img { height: 2.25rem; }
+  .dashboard .brand-divider { height: 2rem; }
+  .dashboard .dash-brand small { font-size: 0.6875rem; letter-spacing: 0.06em; }
+  .dashboard .dash-brand strong { max-width: none; font-size: 0.875rem; }
+  .dashboard .dash-account { flex: none; gap: 0.4rem; }
+  .dashboard .breadcrumb { font-size: 0.75rem; }
+}
+
+.dashboard .dash-brand small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dashboard .breadcrumb { white-space: nowrap; }
+
+@media (max-width: 380px) {
+  .dashboard .dash-brand img { height: 2rem; }
+  .dashboard .dash-brand small { letter-spacing: 0.02em; }
+  .dashboard .breadcrumb { overflow: hidden; letter-spacing: 0.02em; text-overflow: ellipsis; }
+  .dashboard .breadcrumb span { margin: 0 4px; }
+}

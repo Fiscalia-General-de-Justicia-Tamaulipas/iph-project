@@ -466,8 +466,11 @@ test("estado del menú se reconstruye con GET de cada persistencia existente", a
     puestaDisposicion: capturaSeccion1(),
     policias: [policiaExistente()],
     capturaPolicias: datosParaCapturaPolicias(formularioPolicia()),
-    conocimiento: { id: 3, como_se_entero: "llamada_emergencia" },
-    inspeccion: { id: 8, referencias: "Frente a la plaza" },
+    conocimiento: {
+      id: 3, como_se_entero: "llamada_emergencia", numero_911: "123456",
+      fecha_conocimiento: "2026-12-01", hora_conocimiento: "10:00", fecha_arribo: "2026-12-01", hora_arribo: "10:20",
+    },
+    inspeccion: { id: 8, municipio: "VICTORIA", referencias: "Frente a la plaza", realizo_inspeccion: false },
     narracion: { id: 11, narrativa: "Narrativa" },
     complementoNarracion: { datos: {}, bienes: [] },
   };
@@ -489,6 +492,20 @@ test("estado del menú se reconstruye con GET de cada persistencia existente", a
   assert.deepEqual(progreso.secciones, { 1: true, 2: true, 3: true, 4: true, 5: true });
   assert.equal(progreso.porcentaje, 100);
   assert.equal(rutasConsultadas.length, 7);
+});
+
+test("registros parciales de las Secciones 3 y 4 ya no cuentan como completos", async (t) => {
+  interceptarApi(t, {
+    get: async (ruta) => {
+      if (ruta.endsWith("/conocimiento_hecho")) return { data: { id: 3, como_se_entero: "llamada_emergencia" } };
+      if (ruta.endsWith("/inspeccion_lugar")) return { data: { id: 8, referencias: "Frente a la plaza" } };
+      return { data: null };
+    },
+  });
+  const progreso = await cargarEstadoSecciones(902);
+  assert.equal(progreso.secciones[3], false);
+  assert.equal(progreso.secciones[4], false);
+  assert.equal(progreso.primeraPendiente, 1);
 });
 
 

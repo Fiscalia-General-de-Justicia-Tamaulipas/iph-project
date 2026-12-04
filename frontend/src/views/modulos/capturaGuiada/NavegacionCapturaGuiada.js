@@ -15,3 +15,13 @@ export function obtenerIdSiguienteTrasTransicion(preguntasActivas, idTransicion,
 
   return preguntasActivas[indiceTransicion + 1]?.id || null;
 }
+
+// Índice (en las activas) de la pregunta indicada; si está oculta, el de la siguiente activa.
+export function indiceActivaDesde(preguntas, preguntasActivas, preguntaId) {
+  const directo = preguntasActivas.findIndex((pregunta) => pregunta.id === preguntaId);
+  if (directo >= 0) return directo;
+  const posicion = preguntas.findIndex((pregunta) => pregunta.id === preguntaId);
+  if (posicion < 0) return -1;
+  const siguientes = new Set(preguntas.slice(posicion + 1).map((pregunta) => pregunta.id));
+  return preguntasActivas.findIndex((pregunta) => siguientes.has(pregunta.id));
+}
